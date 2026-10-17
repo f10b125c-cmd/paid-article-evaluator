@@ -1,0 +1,16 @@
+{
+  "recordedDateJST": "2026-09-19",
+  "environment": { "os": "macOS development host", "node": "v24.19.0", "windows11Verified": false },
+  "tests": { "evaluation": 44, "writing": 8, "aiReadiness": 5, "geminiTransportAndPipeline": 9, "quota": 4, "total": 70, "passed": 70, "failed": 0, "skipped": 0 },
+  "testResponses": "human_fixed_fictional_mock_api",
+  "realGoogleApiCalls": 0,
+  "actualCliCheck": { "preflightStatus": "not_ready", "trialStatus": "failed_before_network", "reason": "API_KEY_NOT_CONFIGURED", "networkCalls": 0 },
+  "aiStudioObservation": { "billingTier": "free", "trialProjectName": "Gemini story", "trialModel": "gemini-3.8-flash", "projectRpm": 5, "projectInputTpm": 250000, "projectRpd": 20, "secretValuesRetrieved": false },
+  "preparedKey": { "name": "記事評価アプリ", "status": "form_prepared_awaiting_creation_confirmation", "created": false, "secretSaved": false },
+  "additionalQuotaObservation": [
+    { "model": "gemini-3.5-flash-lite", "projectRpm": 15, "projectInputTpm": 250000, "projectRpd": 500, "standardFreePricingChecked": true, "adoptedForEvaluation": false },
+    { "model": "gemini-3.1-flash-lite", "projectRpm": 15, "projectInputTpm": 250000, "projectRpd": 500, "standardFreePricingChecked": true, "adoptedForEvaluation": false }
+  ],
+  "trialLimits": { "appRpm": 1, "appRpd": 3, "maxInputTokensPerRequest": 100000, "maxOutputTokensPerRequest": 32768 },
+  "limits": { "billingVerifiedAutomatically": false, "tracksOtherApps": false, "exactInputTokenCounting": false, "realModelQualityVerified": false, "schemaAcceptedByGeminiVerified": false }
+}

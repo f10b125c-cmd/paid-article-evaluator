@@ -1,0 +1,109 @@
+{
+  "purpose": "development_probe_only",
+  "dateJapan": "2026-09-19",
+  "environment": "macOS development host; Windows 11 not yet tested",
+  "aiCalls": 0,
+  "sourceBodyStored": false,
+  "results": [
+    {
+      "site": "brain",
+      "url": "https://brain-market.com/u/kikuma_note/a/b1AzN0YjMgoTZsNWa0JXY",
+      "finalUrl": "https://brain-market.com/u/kikuma_note/a/b1AzN0YjMgoTZsNWa0JXY",
+      "httpStatus": 200,
+      "observedAt": "2026-09-18T22:10:01.787Z",
+      "elapsedMs": 22829,
+      "runtime": {
+        "platform": "darwin",
+        "node": "v24.19.0",
+        "playwright": "1.62.1"
+      },
+      "status": "partial",
+      "title": "【65部突破・まもなく値上げ】気になったら全部LINEに送れ。AIが要約して自動でObsidianに整理する情報管理ツール「まとまる」",
+      "priceYen": 1980,
+      "priceStatus": "purchase_zone_confirmed",
+      "coverage": "partial_visible_text",
+      "textCharacters": 11096,
+      "blockCount": 203,
+      "textSha256": "e22dc387c952744bf5299a35c31fab0cd4373f29c8f3b589b56e0c68ecb4f05a",
+      "imageCount": 15,
+      "unloadedImageCount": 0,
+      "omittedUnits": 1,
+      "imageReading": "not_implemented",
+      "omittedReasons": {
+        "fade_overlap": 1
+      },
+      "evidence": {
+        "boundary": "[class*=\"_purchase_info_header_\"]",
+        "body": ".body > [class*=\"_line_\"] (購入見出しより前)",
+        "price": "span[class*=\"_price_\"]"
+      },
+      "purchaseDecision": "not_evaluated"
+    },
+    {
+      "site": "note",
+      "url": "https://note.com/souchan1231/n/nb778e00d2f17",
+      "finalUrl": "https://note.com/souchan1231/n/nb778e00d2f17",
+      "httpStatus": 200,
+      "observedAt": "2026-09-18T22:09:57.697Z",
+      "elapsedMs": 12667,
+      "runtime": {
+        "platform": "darwin",
+        "node": "v24.19.0",
+        "playwright": "1.62.1"
+      },
+      "status": "acquired",
+      "title": "Threads→noteで「売れない」を変える。売り込まずに売る導線設計【完全版】｜そうすん。",
+      "priceYen": 980,
+      "priceStatus": "purchase_zone_confirmed",
+      "coverage": "scoped_visible_text",
+      "textCharacters": 2304,
+      "blockCount": 52,
+      "textSha256": "e679f216d22476b8c2605db2d57c825f8efc077c7fbca5dd766105b17178f616",
+      "imageCount": 0,
+      "unloadedImageCount": 0,
+      "omittedUnits": 0,
+      "imageReading": "not_implemented",
+      "omittedReasons": {},
+      "evidence": {
+        "boundary": ".o-paywall .m-paywallHeader__label",
+        "body": ".p-article__body .note-common-styles__textnote-body",
+        "price": "span"
+      },
+      "purchaseDecision": "not_evaluated"
+    },
+    {
+      "site": "tips",
+      "url": "https://tips.jp/u/malsn/a/chatgpt-canva-sns",
+      "finalUrl": "https://tips.jp/u/malsn/a/chatgpt-canva-sns",
+      "httpStatus": 200,
+      "observedAt": "2026-09-18T22:10:04.420Z",
+      "elapsedMs": 13807,
+      "runtime": {
+        "platform": "darwin",
+        "node": "v24.19.0",
+        "playwright": "1.62.1"
+      },
+      "status": "partial",
+      "title": "【ChatGPT×Canva】1分で図解画像を作る！完全自動化SNS運用ロードマップ | Tips",
+      "priceYen": 1980,
+      "priceStatus": "purchase_zone_confirmed",
+      "coverage": "partial_visible_text",
+      "textCharacters": 4295,
+      "blockCount": 55,
+      "textSha256": "a1db98dbc6f7a54828b9cda5f7dd1b51e4d4c672f11d6848a73443aa535ccb07",
+      "imageCount": 0,
+      "unloadedImageCount": 0,
+      "omittedUnits": 1,
+      "imageReading": "not_implemented",
+      "omittedReasons": {
+        "transparent_descendant": 1
+      },
+      "evidence": {
+        "boundary": "section.purchase h2",
+        "body": "article .editer-content",
+        "price": ".purchased-btn .badge"
+      },
+      "purchaseDecision": "not_evaluated"
+    }
+  ]
+}

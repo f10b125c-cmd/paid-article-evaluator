@@ -1,0 +1,25 @@
+{
+  "observedAt": "2026-10-16T09:08:59.302Z",
+  "instructionVersion": "v1.5",
+  "evaluationProcedureVersion": "v1.24",
+  "syncProcedureVersion": "v1.1",
+  "promptMatches": true,
+  "sameThread": true,
+  "verifiedCount": 46,
+  "pendingVerification": 0,
+  "lastVerifiedAt": "2026-10-16T09:07:38.733Z",
+  "tests": "全体168件成功、Wrangler応答形式の追加テストを含む関連30件成功、履歴遅延描画の画面テスト成功",
+  "actualUI": {
+    "source": "local application with real data and production sync fingerprints",
+    "date": "2026-10-15",
+    "newArticles": 150,
+    "complete": 41,
+    "unfinished": 107,
+    "excluded": 2,
+    "historyCardsOnInitialLoad": 0
+  },
+  "productionUI": "配備済み。ブラウザーではログイン画面まで確認。認証後の本番画面は未確認。",
+  "evaluations": "未完了。既存GPT-6 Lunaスレッドで継続。",
+  "finalVerifiedAt": "2026-10-16T09:09:49.833Z",
+  "uiRegression": "履歴を開くまで描画しないこと、前夜の新着件数を上部に表示することを確認"
+}

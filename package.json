@@ -1,0 +1,39 @@
+{
+  "name": "paid-article-evaluator",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "無料部分の取得プローブと評価検証・購入判定の土台。アプリ本体は開発中。",
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "scripts": {
+    "probe:source": "node scripts/source-probe.mjs",
+    "collect:candidates": "node scripts/collect-candidates.mjs",
+    "queue:evaluation": "node scripts/evaluation-queue.mjs",
+    "queue:pull-review-decisions": "node scripts/pull-review-decisions.mjs",
+    "report:morning": "node scripts/report-morning-status.mjs",
+    "read:public": "node scripts/read-public-candidate.mjs",
+    "test:acquisition": "node --test tests/acquisition.test.mjs",
+    "test:evaluation": "node --test tests/evaluation.test.mjs",
+    "test:writing": "node --test tests/writing.test.mjs",
+    "test:core": "node --test tests/evaluation.test.mjs tests/writing.test.mjs tests/ai-readiness.test.mjs tests/gemini.test.mjs tests/quota.test.mjs tests/reports.test.mjs tests/cloudflare.test.mjs tests/cloudflare-build.test.mjs tests/display-score.test.mjs tests/sort-cards.test.mjs",
+    "demo:evaluation": "node scripts/evaluation-demo.mjs",
+    "app": "node src/app/server.mjs",
+    "cloudflare:build": "node scripts/build-cloudflare.mjs",
+    "cloudflare:sync": "node scripts/sync-cloudflare.mjs",
+    "cloudflare:deploy": "node scripts/deploy-cloudflare.mjs",
+    "save:codex-report": "node scripts/save-codex-report.mjs",
+    "backfill:evaluation-md": "node scripts/backfill-evaluation-markdown.mjs",
+    "test:reports": "node --test tests/reports.test.mjs",
+    "check:ai": "node --env-file-if-exists=.env.local scripts/check-ai-preflight.mjs",
+    "trial:gemini": "node --env-file-if-exists=.env.local scripts/gemini-trial.mjs",
+    "night:status": "node scripts/nightly-status.mjs",
+    "night:control": "node scripts/night-control.mjs",
+    "reading:progress": "node scripts/reading-progress.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1",
+    "wrangler": "^4.135.0"
+  }
+}

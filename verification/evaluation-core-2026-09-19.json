@@ -1,0 +1,22 @@
+{
+  "purpose": "development_core_tests_and_fictional_export_only",
+  "dateJapan": "2026-09-19",
+  "runtime": { "platform": "darwin", "node": "v24.19.0" },
+  "tests": { "evaluation": 44, "writing": 8, "aiReadiness": 5, "total": 57, "passed": 57, "failed": 0, "skipped": 0 },
+  "data": "human_authored_fictional_fixtures",
+  "aiCalls": 0,
+  "realArticleEvaluation": false,
+  "windowsVerified": false,
+  "demo": {
+    "analysisId": "analysis-fiction-002",
+    "scoring": "human_fixed_test_values",
+    "recommendation": "buy",
+    "Q": 75,
+    "F": 75,
+    "M": 75,
+    "noteStatus": "saved",
+    "relativePath": "writing-notes/generated/fiction/profile-start-fiction/analysis-fiction-002--v1.md",
+    "contentSha256": "d05463e259cb7ef2190c285c449ac8a5e634bd4d045f57fa3e3638dd7f064499"
+  },
+  "aiPreflight": { "status": "not_ready", "reasonCodes": ["AI_CONFIG_MISSING_OR_INVALID"], "networkCalls": 0 }
+}

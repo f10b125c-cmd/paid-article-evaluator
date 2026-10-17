@@ -1,0 +1,17 @@
+{
+  "provider": "gemini",
+  "projectId": null,
+  "model": null,
+  "keyEnvironmentVariable": "GEMINI_API_KEY",
+  "freeOnly": true,
+  "billingTier": null,
+  "tierAndQuotaConfirmedAt": null,
+  "freePricingConfirmedAt": null,
+  "projectRpm": null,
+  "projectInputTpm": null,
+  "projectRpd": null,
+  "appRequestsPerMinute": null,
+  "appRequestsPerDay": null,
+  "maxInputTokensPerRequest": null,
+  "maxOutputTokensPerRequest": null
+}

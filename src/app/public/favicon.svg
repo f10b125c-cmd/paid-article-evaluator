@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="記事評価">
+  <rect width="512" height="512" rx="116" fill="#176b52"/>
+  <path d="M150 102h151l61 61v224c0 14-11 25-25 25H150c-14 0-25-11-25-25V127c0-14 11-25 25-25Z" fill="#fffdf7"/>
+  <path d="M301 102v48c0 8 6 14 14 14h47" fill="#dcefe7"/>
+  <path d="M301 102v48c0 8 6 14 14 14h47" fill="none" stroke="#176b52" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M173 214h117M173 260h88" fill="none" stroke="#92b5a6" stroke-width="20" stroke-linecap="round"/>
+  <circle cx="311" cy="321" r="91" fill="#e8b75d" stroke="#176b52" stroke-width="15"/>
+  <path d="m267 320 30 30 56-65" fill="none" stroke="#18211b" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
