@@ -210,12 +210,14 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   }, { check });
   const checkpoint = reason => executionStatus('checkpoint', { baseDir: base, now: clock(), reason });
   const flushSync = async () => {
-    if (!state || !queue) return;
+    if (!state) return;
+    queue ??= await readJSON(join(base, 'discovery/evaluation-queue.json'), { items: [] });
     const ids = Object.keys(state.pendingSync);
-    if (!ids.length && !run.reclassifiedIneligible?.length && !run.articles.some(a => a.status === 'ineligible')) return;
     for (const id of ids) if (!run.articles.some(a => a.id === id && a.localSaved)) {
-      run.articles.push({ ...state.pendingSync[id], id, startedAt: clock().toISOString(), steps: {},
-        status: 'saved', localSaved: true, resumedSync: true, elapsedMs: 0 });
+      const receipt = state.pendingSync[id];
+      run.articles.push({ ...receipt, id, startedAt: receipt.startedAt ?? clock().toISOString(),
+        steps: structuredClone(receipt.steps ?? {}),
+        status: 'saved', localSaved: true, resumedSync: true, elapsedMs: receipt.elapsedMs ?? 0 });
     }
     run.syncBatch = { ids, startedAt: clock().toISOString(), status: 'running' }; await log();
     const start = clock();
@@ -228,7 +230,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       };
     };
     try {
-      // Even an all-404 invocation publishes the changed exclusion snapshot.
+      // Publish discovery/queue state even when no article was processed.
       const verified = { fingerprints: {} };
       if (ids.length) {
         // The CLI accepts up to 1,000 IDs per call. Large recovered backlogs

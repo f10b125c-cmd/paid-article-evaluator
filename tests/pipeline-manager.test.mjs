@@ -105,6 +105,15 @@ test('3媒体を既存順序で保存し、最後に一括同期・照合する'
   assert.deepEqual(await readdir(join(f.cwd, '.codex-runtime/staging')), []);
   assert.equal(await readJSON(join(f.cwd, '.app-data/operations/run-lease.json')), null);
 });
+test('記事を処理できずに中断しても、最後に現在の候補一覧を同期する', async t => {
+  const f = await setup(t, 1); const runner = async options => options.args[0].endsWith('/pull-review-decisions.mjs')
+    ? { code: 1, stdout: '', stderr: '', elapsedMs: 2 } : f.runner(options);
+  const result = await runPipeline({ ...f, runner });
+  assert.equal(result.failure, 'PULL_FAILED'); assert.equal(result.articles.length, 0);
+  assert.equal(result.syncBatch.status, 'synced'); assert.equal(result.syncBatch.count, 0);
+  assert.equal(f.calls.filter(call => call === 'sync-cloudflare.mjs').length, 1);
+  assert.ok(result.steps.some(step => step.step === 'SYNC'));
+});
 test('記事上限でcheckpointとし、未評価があればfinishしない', async t => {
   const f = await setup(t, 5); const result = await runPipeline({ ...f, maxArticles: 2 });
   assert.equal(result.status, 'checkpoint'); assert.equal(result.articles.length, 2);
@@ -263,6 +272,8 @@ test('次回起動では処理上限を超える既存の同期待ちも全件�
   } });
   assert.equal(second.synced, 2); assert.equal(second.syncBatch.count, 2);
   assert.equal(groups.length, 1); assert.equal(groups[0].length, 2); assert.equal(f.evaluated.length, 2);
+  assert.ok(second.articles.every(article => ['stageMs', 'evaluateMs', 'saveMs'].every(key =>
+    Object.hasOwn(article.steps, key))));
 });
 test('D1の実エラーは安全なコードに限定して記録し、DNSと内容不一致を区別する', () => {
   for (const [stderr, expected] of [['Error: D1_COMMAND_FAILED:DNS', 'D1_DNS'], ['Error: D1_COMMAND_FAILED:AUTHENTICATION', 'AUTHENTICATION'],
