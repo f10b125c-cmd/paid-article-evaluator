@@ -1,7 +1,7 @@
 import { verifyRemoteReports } from '../src/pipeline/sync.mjs';
 try {
   const ids = process.argv.slice(2).filter(arg => arg.startsWith('--id=')).map(arg => arg.slice(5));
-  if (!ids.length || ids.length > 10) throw new Error('INVALID_SYNC_IDS');
+  if (!ids.length || ids.length > 1000) throw new Error('INVALID_SYNC_IDS');
   console.log(JSON.stringify(await verifyRemoteReports({ ids, local: process.argv.includes('--local') })));
 } catch (error) {
   const raw = error.code ?? error.message;

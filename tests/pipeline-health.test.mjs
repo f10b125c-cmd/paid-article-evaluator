@@ -10,3 +10,13 @@ test('3時間の起動記録欠落と6:30の朝集計欠落を独立監視し、
  await writeFile(join(f.dir,'latest-run.json'),JSON.stringify({startedAt:'2026-10-17T21:00:00Z'}));await mkdir(join(f.dir,'morning'));await writeFile(join(f.dir,'morning/2026-10-18.json'),'{}');
  assert.deepEqual(await prepareHealthNotifications({...f,now}),[]);
 });
+test('前日以降に起動しておらず、最終活動から3時間以上なら両方を異常通知へ含める',async t=>{
+ const f=await setup(t,'2026-10-15T14:00:00Z'),now=new Date('2026-10-18T12:00:00Z');
+ await writeFile(join(f.dir,'latest-run.json'),JSON.stringify({startedAt:'2026-10-16T14:00:00Z',endedAt:'2026-10-16T14:10:00Z'}));
+ assert.equal((await prepareHealthNotifications({...f,now})).length,2);
+ const claimed=await notificationAction('claim',{...f,now});
+ const stale=claimed.delivery.find(row=>row.id.startsWith('health-stale-'));
+ assert.ok(stale);
+ assert.match(stale.body,/前日（2026-10-17）以降/);
+ assert.match(stale.body,/3時間以上空いています/);
+});

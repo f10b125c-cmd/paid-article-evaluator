@@ -13,7 +13,7 @@ import { acquireFileLock } from '../src/operations/file-lock.mjs';
 
 const dryRun = process.argv.includes('--dry-run'), full = process.argv.includes('--full'), local = process.argv.includes('--local');
 const forceIds = process.argv.filter(arg => arg.startsWith('--force-report=')).map(arg => arg.slice('--force-report='.length));
-if (forceIds.length > 10 || forceIds.some(id => !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id))) throw new Error('INVALID_SYNC_IDS');
+if (forceIds.length > 1000 || forceIds.some(id => !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id))) throw new Error('INVALID_SYNC_IDS');
 const baseDir = resolve('.app-data'), runtime = resolve('.codex-runtime/cloudflare');
 const manifestPath = resolve(runtime, `${local ? 'local-' : ''}sync-manifest.json`);
 await mkdir(runtime, { recursive: true, mode: 0o700 });

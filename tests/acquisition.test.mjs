@@ -189,6 +189,12 @@ test('opacity:0の文字を含む段落は読取範囲から除外する', async
   assert.equal(raw.omittedUnits, 1);
   assert.equal(validateExtraction(raw).status, 'partial');
 });
+test('文字を持たない透明な装飾ボタンでBrainの本文行を除外しない', async () => {
+  const raw = await read('brain', brain('<div class="_line_fixture"><p>画面で読める説明</p>'
+    + '<div class="copy-button" style="opacity:0;width:20px;height:20px"></div></div>'));
+  assert.deepEqual(raw.blocks, ['画面で読める説明']);
+  assert.equal(raw.omittedUnits, 0);
+});
 test('クリップされた段落は読取範囲から除外する', async () => {
   const raw = await read('note', note('<p>最初の説明</p><div style="height:20px;overflow:hidden">'
     + '<p style="height:60px">一部だけ表示された文章</p></div>'));

@@ -12,8 +12,9 @@ export const pipelineError = (code, extra = {}) => Object.assign(new Error(code)
 export async function loadPipelineConfig(cwd = process.cwd()) {
   const config = JSON.parse(await readFile(join(cwd, 'config/pipeline.json'), 'utf8'));
   if (config.version !== 1 || config.model !== 'gpt-6-luna' || typeof config.codexBinary !== 'string'
-    || !Number.isInteger(config.maxArticles) || config.maxArticles < 1 || config.maxArticles > 10
+    || !Number.isInteger(config.maxArticles) || config.maxArticles < 1 || config.maxArticles > 100
     || !Number.isInteger(config.maxRunMs) || config.maxRunMs < 1 || config.maxRunMs > 3_000_000
+    || !Number.isInteger(config.syncReserveMs) || config.syncReserveMs < 1 || config.syncReserveMs >= config.maxRunMs
     || !Number.isInteger(config.evaluationTimeoutMs) || config.evaluationTimeoutMs < 1 || config.evaluationTimeoutMs > 600_000
     || config.attemptsPerStep !== 2 || config.maxStagedArticles !== 1
     || !/^[a-zA-Z0-9_-]{8,100}$/.test(config.workerOwner ?? '')

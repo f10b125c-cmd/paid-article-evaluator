@@ -5,6 +5,32 @@ const sites = ['brain', 'note', 'tips'];
 
 const retainedStatuses = new Set(['needs_review', 'ineligible', 'dismissed']);
 
+const ineligibleReasons = {
+  deleted: {
+    detail: '記事URLのHTTP 404を確認したため、記事削除として評価対象外',
+    resolution: 'article_deleted',
+  },
+  copy_guard_suspected: {
+    detail: '公開本文の取得でCOPY_GUARD_SUSPECTEDを確認したため、安全のため評価対象外',
+    resolution: 'copy_guard_suspected',
+  },
+};
+
+export function markArticleIneligible(entry, reason, observedAt) {
+  const definition = ineligibleReasons[reason];
+  if (!definition) throw new Error('INVALID_INELIGIBLE_REASON');
+  entry.status = 'ineligible';
+  entry.ineligibleReason = reason;
+  entry.ineligibleDetail = definition.detail;
+  entry.ineligibleAt = observedAt;
+  if (entry.processingBlocker) {
+    entry.processingBlocker = { ...entry.processingBlocker, status: 'RESOLVED', resolution: definition.resolution };
+    delete entry.processingBlocker.retryAfter;
+  }
+  return entry;
+}
+export const markArticleDeleted = (entry, observedAt) => markArticleIneligible(entry, 'deleted', observedAt);
+
 // 取得済み候補はテーマとの関連性にかかわらず評価対象にする。
 export function refreshEvaluationQueue(previous, discovery, reports, runAt, { reportStates, batches = [] } = {}) {
   const reportByUrl = new Map(reports.map(report => [report.article.url, report]));
@@ -55,11 +81,18 @@ export function refreshEvaluationQueue(previous, discovery, reports, runAt, { re
       entry.completionReasons = completion.reasons;
       // 明示的な対象外・利用者の不要判断は、過去の部分評価で取り消さない。
       if (!['ineligible', 'dismissed'].includes(entry.status)) entry.status = completion.complete ? 'evaluated' : 'pending';
-    } else if (entry.status === 'evaluated' || entry.reportId) {
+    } else if (!['ineligible', 'dismissed'].includes(entry.status) && (entry.status === 'evaluated' || entry.reportId)) {
       // 保存済みレポートを確認できないときは完了扱いを続けない。
       entry.status = 'pending'; delete entry.reportId; delete entry.evaluatedAt;
       entry.completionReasons = ['REPORT_MISSING'];
     }
+    const recoveredExclusion = {
+      'STAGE:HTTP_404': 'deleted',
+      'STAGE:COPY_GUARD_SUSPECTED': 'copy_guard_suspected',
+    }[entry.processingBlocker?.evidence];
+    if (['pending', 'needs_review'].includes(entry.status) && recoveredExclusion
+      && entry.processingBlocker?.source === 'execution_error')
+      markArticleIneligible(entry, recoveredExclusion, entry.processingBlocker.observedAt ?? runAt);
   }
   const items = [...entries.values()].sort((a, b) => {
     const rank = { pending: 0, ineligible: 1, evaluated: 2 };

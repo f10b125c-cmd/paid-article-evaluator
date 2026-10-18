@@ -116,9 +116,14 @@ export function readPublicDom({ site, boundary }) {
       const rect = element.getBoundingClientRect();
       // brなどの幅を持たない構造要素は、非表示の本文として数えない。
       if (rect.width === 0 || rect.height === 0) continue;
-      problem = Number(style.opacity) === 0 ? 'transparent_descendant'
-        : style.contentVisibility === 'hidden' ? 'content_visibility_hidden'
-        : displayProblem(element);
+      // Decorative controls (for example Brain's icon-only copy button) may
+      // be transparent without hiding any article text. Only reject a
+      // transparent descendant when it actually contains text.
+      if (Number(style.opacity) === 0) {
+        if (element.textContent.trim()) problem = 'transparent_descendant';
+        else continue;
+      } else if (style.contentVisibility === 'hidden') problem = 'content_visibility_hidden';
+      else problem = displayProblem(element);
       if (problem) break;
     }
     if (problem) {

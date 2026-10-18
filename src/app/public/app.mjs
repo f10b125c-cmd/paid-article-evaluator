@@ -27,7 +27,7 @@ let renderFresh = () => {};
 const siteNames = { brain: 'Brain', note: 'note', tips: 'Tips' };
 const short = value => { const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim()); return chars.length > 60 ? `${chars.slice(0, 60).join('')}…` : chars.join(''); };
 const pendingSummary = '公開無料部分はまだ未評価です。内容の概要と点数は評価後に表示します。';
-const ineligibleReasons = { free: '無料記事', subscription: '月額商品', bundle: 'セット商品', owned: '購入済み', not_article: '単発記事ではありません' };
+const ineligibleReasons = { free: '無料記事', subscription: '月額商品', bundle: 'セット商品', owned: '購入済み', not_article: '単発記事ではありません', deleted: '記事削除（HTTP 404）', copy_guard_suspected: 'コピー防止の疑い（COPY_GUARD_SUSPECTED）' };
 function genreOf(title) {
   const value = String(title ?? '');
   if (/スピ|占い|引き寄せ|運勢/u.test(value)) return 'スピ';

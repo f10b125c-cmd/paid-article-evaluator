@@ -94,12 +94,14 @@ test('同じ致命エラー3回で1回通知し、回復または別エラーで
   assert.equal(fatalTransition(state, null).streak, null);
   assert.equal(fatalTransition(state, 'USAGE_LIMIT').streak.count, 1);
 });
-test('3媒体を既存順序で1件ずつ処理し、保存・照合後に次へ進む', async t => {
+test('3媒体を既存順序で保存し、最後に一括同期・照合する', async t => {
   const f = await setup(t); const result = await runPipeline(f);
   assert.equal(result.status, 'finished', JSON.stringify(result)); assert.equal(result.synced, 3);
   assert.deepEqual(result.articles.map(a => a.site), sites);
   assert.equal(f.calls.filter(c => c === 'stage-public-candidate.mjs').length, 3);
-  assert.equal(f.calls.filter(c => c === 'verify-pipeline-sync.mjs').length, 3);
+  assert.equal(f.calls.filter(c => c === 'verify-pipeline-sync.mjs').length, 1);
+  assert.equal(f.calls.filter(c => c === 'sync-cloudflare.mjs').length, 1);
+  assert.ok(f.calls.lastIndexOf('stage-public-candidate.mjs') < f.calls.indexOf('sync-cloudflare.mjs'));
   assert.deepEqual(await readdir(join(f.cwd, '.codex-runtime/staging')), []);
   assert.equal(await readJSON(join(f.cwd, '.app-data/operations/run-lease.json')), null);
 });
@@ -148,11 +150,15 @@ test('6時前は作成せず、6時以降は日付ごと1回、未取得バッ�
   const f = await setup(t);
   assert.equal((await prepareMorning({ cwd: f.cwd, now: new Date('2026-10-18T20:59:00Z') })).status, 'before_06');
   const morning = new Date('2026-10-20T21:00:00Z');
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-18T00:00:00Z' });
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/latest-run.json'), { startedAt: '2026-10-20T12:00:00Z', endedAt: '2026-10-20T12:01:00Z' });
   assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'prepared');
   assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'already_prepared');
   const result = await notificationAction('claim', { cwd: f.cwd });
   assert.equal(result.delivery.length, 1); assert.match(result.delivery[0].body, /2026-10-20（未取得）/);
   assert.match(result.delivery[0].body, /取得失敗・未確認/);
+  assert.match(result.delivery[0].body, /実行監視：異常/);
+  assert.match(result.delivery[0].body, /3時間以上空いています/);
 });
 test('通知を同時にclaimしても二重配送せず、実際の配信確認なしにsentにしない', async t => {
   const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'test', kind: 'fatal', body: '架空の通知' });
@@ -229,7 +235,7 @@ test('有効リースがあれば管理処理の二重起動は何も処理せ�
   await runLease('acquire', { owner: f.config.workerOwner, exclusive: true, baseDir: join(f.cwd, '.app-data'), now });
   const result = await runPipeline(f); assert.equal(result.reason, 'OTHER_RUN_ACTIVE'); assert.deepEqual(f.calls, []);
 });
-test('1記事の同期が2回失敗しても別の記事を続け、失敗分は次回の同期待ちに残す', async t => {
+test('一括同期が2回失敗したら全保存済み記事を同期待ちに残し、次回は再採点しない', async t => {
   const f = await setup(t, 3); let failedId;
   const runner = async options => {
     if (options.args[0].endsWith('/sync-cloudflare.mjs')) {
@@ -239,8 +245,24 @@ test('1記事の同期が2回失敗しても別の記事を続け、失敗分は
     return f.runner(options);
   };
   const result = await runPipeline({ ...f, runner });
-  assert.equal(result.articles.length, 3); assert.equal(result.synced, 2);
-  assert.deepEqual(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync), [failedId]);
+  assert.equal(result.articles.length, 3); assert.equal(result.synced, 0);
+  assert.equal(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync).length, 3);
+  assert.equal(result.failure, 'SYNC_FAILED');
+  const resumed = await runPipeline(f); assert.equal(resumed.synced, 3); assert.equal(f.evaluated.length, 3);
+});
+test('次回起動では処理上限を超える既存の同期待ちも全件同期・照合する', async t => {
+  const f = await setup(t, 2); let canSync = false;
+  const runner = async options => options.args[0].endsWith('/sync-cloudflare.mjs') && !canSync
+    ? { code: 1, stdout: '', stderr: '', elapsedMs: 1 } : f.runner(options);
+  const first = await runPipeline({ ...f, runner, maxArticles: 2 }); assert.equal(first.synced, 0);
+  assert.equal(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync).length, 2);
+  canSync = true; const groups = [];
+  const second = await runPipeline({ ...f, maxArticles: 1, runner: async options => {
+    if (options.args[0].endsWith('/sync-cloudflare.mjs')) groups.push(options.args.slice(1));
+    return runner(options);
+  } });
+  assert.equal(second.synced, 2); assert.equal(second.syncBatch.count, 2);
+  assert.equal(groups.length, 1); assert.equal(groups[0].length, 2); assert.equal(f.evaluated.length, 2);
 });
 test('D1の実エラーは安全なコードに限定して記録し、DNSと内容不一致を区別する', () => {
   for (const [stderr, expected] of [['Error: D1_COMMAND_FAILED:DNS', 'D1_DNS'], ['Error: D1_COMMAND_FAILED:AUTHENTICATION', 'AUTHENTICATION'],
@@ -340,14 +362,14 @@ test('staging残留・D1・取得失敗も同じコードが3起動続いたら�
  }
  assert.equal(fatalTransition(null,'PIPELINE_TIME_LIMIT').streak,null);
 });
-test('一部記事の同期失敗が続く場合も、成功記事があっても通知対象にする',async t=>{
+test('一括同期失敗が3起動続いたら通知し、保存済み記事を再採点しない',async t=>{
  const f=await setup(t,3);let failId;
  const runner=async options=>{
   if(options.args[0].endsWith('/sync-cloudflare.mjs')){const id=options.args[1];failId??=id;if(id===failId)return{code:1,stdout:'',stderr:'',elapsedMs:1};}
   return f.runner(options);
  };
  const results=[];for(let i=0;i<3;i++)results.push(await runPipeline({...f,runner}));
- assert.equal(results[0].synced,2);
+ assert.equal(results[0].synced,0);assert.equal(f.evaluated.length,3);
  const claimed=await notificationAction('claim',{cwd:f.cwd});const fatal=claimed.delivery.filter(row=>row.kind==='fatal');
  assert.equal(fatal.length,1);assert.match(fatal[0].body,/SYNC_FAILEDが3起動連続/);
 });
@@ -378,9 +400,106 @@ test('読取・評価の技術的保留は1/2/4/8/16/24時間で再試行し、�
 test('先頭3件が保留でも、次起動は未試行の記事へ進み、保留記事を不要判断や完了にしない',async t=>{
  const f=await setup(t,6);const blocked=new Set(f.items.slice(0,3).map(item=>item.url));
  const runner=async options=>options.args[0].endsWith('/stage-public-candidate.mjs')&&blocked.has(options.args[2])
-  ?{code:1,stdout:'',stderr:JSON.stringify({code:'COPY_GUARD_SUSPECTED'}),elapsedMs:1}:f.runner(options);
+  ?{code:1,stdout:'',stderr:JSON.stringify({code:'NETWORK_FAILED'}),elapsedMs:1}:f.runner(options);
  const first=await runPipeline({...f,runner,maxArticles:3});assert.equal(first.synced,0);
  const second=await runPipeline({...f,runner,maxArticles:3});assert.equal(second.synced,3);assert.equal(second.status,'checkpoint');
  const queue=await readJSON(join(f.cwd,'.app-data/discovery/evaluation-queue.json'));
  for(const entry of queue.items.filter(item=>blocked.has(item.url))){assert.equal(entry.status,'pending');assert.equal(entry.processingBlocker.failureCount,1);assert.equal(retryDue(entry,now),false);}
+});
+
+test('25記事を保存した後、SYNCとVERIFYを各1回だけ呼び、全件を照合する', async t => {
+  const f = await setup(t, 26); const groups = [];
+  const result = await runPipeline({ ...f, runner: async options => {
+    if (options.args[0].endsWith('/sync-cloudflare.mjs')) {
+      assert.equal(f.evaluated.length, 25); groups.push(options.args.slice(1));
+    }
+    return f.runner(options);
+  } });
+  assert.equal(result.articles.length, 25); assert.equal(result.synced, 25);
+  assert.equal(result.syncBatch.count, 25); assert.equal(groups.length, 1); assert.equal(groups[0].length, 25);
+  assert.equal(f.calls.filter(c => c === 'verify-pipeline-sync.mjs').length, 1);
+  assert.ok(result.articles.every(a => a.publicComplete && Number.isFinite(a.steps.syncMs)
+    && Number.isFinite(a.steps.verifyMs) && a.syncTimeAllocation === 'equal_share_of_final_batch'));
+});
+
+test('404は2回確認後に記事削除として対象外にし、全件404でも一覧を同期する', async t => {
+  const f = await setup(t, 1); let stages = 0;
+  const runner = async options => {
+    if (options.args[0].endsWith('/stage-public-candidate.mjs')) {
+      stages++; return { code: 1, stdout: '', stderr: JSON.stringify({ code: 'HTTP_404' }), elapsedMs: 1 };
+    }
+    return f.runner(options);
+  };
+  const result = await runPipeline({ ...f, runner });
+  assert.equal(stages, 2); assert.equal(result.ineligible, 1); assert.equal(result.synced, 0);
+  assert.equal(result.articles[0].exclusion.code, 'HTTP_404'); assert.equal(result.articles[0].failure, undefined);
+  const entry = (await readJSON(join(f.cwd, '.app-data/discovery/evaluation-queue.json'))).items[0];
+  assert.equal(entry.status, 'ineligible'); assert.equal(entry.ineligibleReason, 'deleted'); assert.match(entry.ineligibleDetail, /HTTP 404/);
+  assert.equal(f.calls.filter(c => c === 'sync-cloudflare.mjs').length, 1); assert.equal(f.evaluated.length, 0);
+  await runPipeline({ ...f, runner }); assert.equal(stages, 2);
+});
+
+test('既存404保留を再読取せず理由付き対象外へ移し、更新後も対象外を保持する', async t => {
+  const f = await setup(t, 1), path = join(f.cwd, '.app-data/discovery/evaluation-queue.json');
+  const queue = await readJSON(path);
+  queue.items[0].reportId = 'missing-old-partial';
+  queue.items[0].processingBlocker = { source: 'execution_error', status: 'OPEN', evidence: 'STAGE:HTTP_404', observedAt: now.toISOString(), retryAfter: '2099-01-01T00:00:00Z' };
+  await atomicJSON(path, queue);
+  const result = await runPipeline(f);
+  assert.equal(result.reclassified404.length, 1); assert.equal(f.evaluated.length, 0);
+  assert.equal(f.calls.filter(c => c === 'stage-public-candidate.mjs').length, 0);
+  await runPipeline(f);
+  const entry = (await readJSON(path)).items[0];
+  assert.equal(entry.status, 'ineligible'); assert.equal(entry.processingBlocker.status, 'RESOLVED');
+  assert.equal(entry.processingBlocker.retryAfter, undefined);
+});
+
+test('評価の利用枠停止後も、それ以前に保存済みの記事は最後の一括同期で反映する', async t => {
+  const f = await setup(t, 3); let calls = 0;
+  const result = await runPipeline({ ...f, evaluator: async options => {
+    if (++calls === 2) throw Error('USAGE_LIMIT'); return f.evaluator(options);
+  } });
+  assert.equal(result.failure, 'USAGE_LIMIT'); assert.equal(result.synced, 1); assert.equal(calls, 2);
+  assert.equal(result.status, 'checkpoint'); assert.equal(result.syncBatch.count, 1);
+});
+
+test('同期の予約時間に入ったら新しい記事を始めず、保存分だけ同期して50分以内で区切る', async t => {
+  const f = await setup(t, 3); let elapsed = 0; f.config.maxRunMs = 10_000; f.config.syncReserveMs = 1_000;
+  const result = await runPipeline({ ...f, clock: () => new Date(now.getTime() + elapsed), saver: async options => {
+    const saved = await f.saver(options); elapsed = 9_000; return saved;
+  } });
+  assert.equal(result.checkpointReason, 'SYNC_TIME_RESERVED'); assert.equal(result.failure, undefined);
+  assert.equal(result.synced, 1); assert.equal(f.evaluated.length, 1); assert.ok(result.elapsedMs < f.config.maxRunMs);
+  assert.equal(result.syncBatch.count, 1);
+});
+
+test('一括照合の1件でも不一致なら全件を未確定の同期待ちに残す', async t => {
+  const f = await setup(t, 3); let verifyCalls = 0;
+  const first = await runPipeline({ ...f, runner: async options => {
+    if (options.args[0].endsWith('/verify-pipeline-sync.mjs')) {
+      verifyCalls++; return { code: 0, stderr: '', stdout: JSON.stringify({ status: 'verified', count: 1, fingerprints: {} }), elapsedMs: 1 };
+    }
+    return f.runner(options);
+  } });
+  assert.equal(first.synced, 0); assert.equal(first.failure, 'SYNC_CONTENT_UNCONFIRMED'); assert.equal(verifyCalls, 2);
+  assert.equal(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync).length, 3);
+  const resumed = await runPipeline(f); assert.equal(resumed.synced, 3); assert.equal(f.evaluated.length, 3);
+});
+
+
+test('処理途中で同期予約時間を迎えた子工程を止め、先に保存した記事を同期する', async t => {
+  const f = await setup(t, 3); f.config.maxRunMs = 10_000; f.config.syncReserveMs = 1_000;
+  let elapsed = 0, stages = 0;
+  const result = await runPipeline({ ...f, clock: () => new Date(now.getTime() + elapsed),
+    saver: async options => { const saved = await f.saver(options); elapsed = 8_900; return saved; },
+    runner: async options => {
+      if (options.args[0].endsWith('/stage-public-candidate.mjs') && ++stages === 2) {
+        assert.equal(options.timeoutMs, 100); elapsed = 9_000;
+        return { code: null, stdout: '', stderr: '', timedOut: true, elapsedMs: 100 };
+      }
+      return f.runner(options);
+    } });
+  assert.equal(result.synced, 1); assert.equal(result.failure, undefined); assert.equal(stages, 2);
+  assert.equal(result.articles[1].status, 'deferred'); assert.equal(result.checkpointReason, 'SYNC_TIME_RESERVED');
+  assert.equal(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync).length, 0);
 });

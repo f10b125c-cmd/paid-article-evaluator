@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendUniqueListings, canonicalArticleUrl, canonicalFavoriteUrl, chooseListings, discoveryLimitReached, mergeDiscovery, normalizeListing } from '../src/discovery/model.mjs';
 import { buildDiscoverySync } from '../src/cloudflare/sync-sql.mjs';
-import { applyReviewDecision, nextPending, queueCounts, queueView, refreshEvaluationQueue } from '../src/discovery/evaluation-queue.mjs';
+import { applyReviewDecision, markArticleIneligible, nextPending, queueCounts, queueView, refreshEvaluationQueue } from '../src/discovery/evaluation-queue.mjs';
 
 const item = (site, n) => ({ site, url: `https://${site === 'brain' ? 'brain-market.com' : site === 'note' ? 'note.com' : 'tips.jp'}${site === 'note' ? `/writer/n/${n}` : `/u/writer/a/${n}`}`,
   title: `記事${n}`, genre: 'SNS運用' });
@@ -177,6 +177,25 @@ test('利用者の不要判断・根拠付き対象外は過去の部分評価�
     assert.equal(queue.items[0].status, status);
     assert.equal(nextPending(queue).length, 0);
   }
+});
+
+test('HTTP 404とコピー防止だけを対象外理由にし、旧失敗記録も移行する', () => {
+  const cases = [
+    ['STAGE:HTTP_404', 'deleted'],
+    ['STAGE:COPY_GUARD_SUSPECTED', 'copy_guard_suspected'],
+  ];
+  for (const [evidence, reason] of cases) {
+    const article = item('tips', evidence);
+    const previous = { items: [{ ...article, status: 'pending', firstSeenAt: '2026-10-02T00:00:00Z',
+      processingBlocker: { source: 'execution_error', evidence, status: 'OPEN', observedAt: '2026-10-02T01:00:00Z', retryAfter: '2026-10-03T00:00:00Z' } }] };
+    const queue = refreshEvaluationQueue(previous, { new: { tips: [article] } }, [], '2026-10-04T00:00:00Z');
+    assert.equal(queue.items[0].status, 'ineligible');
+    assert.equal(queue.items[0].ineligibleReason, reason);
+    assert.equal(queue.items[0].processingBlocker.status, 'RESOLVED');
+    assert.equal(queue.items[0].processingBlocker.retryAfter, undefined);
+    assert.equal(nextPending(queue).length, 0);
+  }
+  assert.throws(() => markArticleIneligible(item('brain', 'invalid'), 'other_reason', '2026-10-02T00:00:00Z'), /INVALID_INELIGIBLE_REASON/);
 });
 
 test('タイトル確認で保留した候補と不要判断は、毎日の更新でも状態を保つ', () => {

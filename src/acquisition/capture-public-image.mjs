@@ -78,7 +78,12 @@ export async function capturePublicImage(page, { site, boundary, ordinal, extrac
           // 固定購入バー等が重なったストリップは、撮影前に拒否する。
           for (let dy = 1; dy < area.height; dy += 12) for (const fraction of [0.02, 0.25, 0.5, 0.75, 0.98]) {
             const element = document.elementFromPoint(x + width * fraction, y + dy);
-            if (element !== img) return null;
+            // Tips places a visible YouTube play icon over its public poster.
+            // Keep the normal rendered screenshot, while allowing only that
+            // known sibling overlay inside the same YouTube thumbnail.
+            const youtubePlay = element?.tagName === 'IMG' && element.classList.contains('youtube-play')
+              && element.parentElement === img.parentElement && img.parentElement.classList.contains('youtube');
+            if (element !== img && !youtubePlay) return null;
           }
           return area;
         }, { offset, height, source: before.src, dimensions });
