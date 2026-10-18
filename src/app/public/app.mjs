@@ -1,6 +1,6 @@
 import { axisLabels, groupLabels } from './axis-labels.mjs';
 import { axisScoreOfFive, compactScoreText, overallScore, scoreTier } from './display-score.mjs';
-import { sortByScoreBand, sortCards } from './sort-cards.mjs';
+import { sortCards } from './sort-cards.mjs';
 import { groupByTokyoDate } from './date-groups.mjs';
 import { previousTokyoDay, articleEvaluationState, summarizeBatch } from './batch-view.mjs';
 
@@ -226,7 +226,7 @@ function reviewCard(item) {
   cardNode.append(top, title, el('p', item.reason, 'card-summary'), priceAndTimestamp(null, item, item.site), controls);
   return cardNode;
 }
-function dateGroup(group, renderItems, index, note = '', scoreOf = null) {
+function dateGroup(group, renderItems, index, note = '', scoreOf = null, sortMode = 'original') {
   const section = el('details', undefined, 'date-group');
   if (index === 0) section.open = true;
   const summary = el('summary');
@@ -244,15 +244,16 @@ function dateGroup(group, renderItems, index, note = '', scoreOf = null) {
     summary.append(el('span', `${group.items.length}件${note}`));
   }
   const list = el('div', undefined, 'compact-list');
-  const orderedItems = scoreOf ? sortByScoreBand(group.items, scoreOf) : group.items;
+  const dateSortMode = sortMode === 'original' ? 'score-desc' : sortMode;
+  const orderedItems = scoreOf ? sortCards(group.items, dateSortMode, { scoreOf }) : group.items;
   const fill = () => { if (!list.childElementCount) list.append(...orderedItems.map(renderItems)); };
   if (section.open) fill();
   section.addEventListener('toggle', () => { if (section.open) fill(); });
   section.append(summary, list);
   return section;
 }
-function groupedCards(items, dateOf, renderItem, scoreOf = null) {
-  return groupByTokyoDate(items, dateOf).map((group, index) => dateGroup(group, renderItem, index, '', scoreOf));
+function groupedCards(items, dateOf, renderItem, scoreOf = null, sortMode = 'original') {
+  return groupByTokyoDate(items, dateOf).map((group, index) => dateGroup(group, renderItem, index, '', scoreOf, sortMode));
 }
 async function decideReview(url, decision, button, sibling) {
   button.disabled = true; sibling.disabled = true; $('#review-status').textContent = '判断を保存しています…';
@@ -282,7 +283,7 @@ function draw() {
     priceOf: report => report.source?.priceJPY,
   });
   $('#reports').replaceChildren(...groupedCards(shown, report => report.evaluatedAt, card,
-    report => overallScore(report.scores)));
+    report => overallScore(report.scores), sortMode));
   $('#count').textContent = `評価 ${shown.length}件 / 全${reports.length}件`;
   $('#notice').textContent = shown.length ? '' : '条件に合う評価済み記事はありません。';
   const reportByUrl = new Map(reports.map(report => [report.article.url, report]));
@@ -307,7 +308,7 @@ function draw() {
       .map((group, index) => {
         const stale = group.items.some(item => discovery?.stale?.[`${item.site}_new`] === true);
         return dateGroup(group, item => freshCard(item, reportByUrl), index,
-          stale ? ' · 前回取得分を含む' : '', freshScore);
+          stale ? ' · 前回取得分を含む' : '', freshScore, sortMode);
       })
     : sortedFresh.map(item => freshCard(item, reportByUrl))));
   if ($('#fresh-section').open) renderFresh();
