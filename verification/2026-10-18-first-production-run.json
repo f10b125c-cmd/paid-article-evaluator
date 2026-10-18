@@ -1,0 +1,721 @@
+{
+  "version": 1,
+  "checkedAt": "2026-10-18T07:35:26.588Z",
+  "startPolicy": "start immediately when preparation passes; user authorized",
+  "implementationCommit": "9c87e9c",
+  "readinessCommit": "c12c2e4",
+  "schedule": {
+    "version": 1,
+    "enabledFrom": "2026-10-18T07:11:53.232Z",
+    "label": "jp.article-evaluator.pipeline",
+    "installedAt": "2026-10-18T02:22:19.984Z",
+    "node": "/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/bin/node",
+    "updatedAt": "2026-10-18T07:11:53.232Z",
+    "startReason": "user_requested_start_when_ready",
+    "implementationCommit": "9c87e9c",
+    "readinessCommit": "c12c2e4"
+  },
+  "automations": {
+    "luna": {
+      "status": "ACTIVE",
+      "rrule": "DTSTART:20261018T081000Z\nRRULE:FREQ=HOURLY;INTERVAL=1;BYMINUTE=10;BYSECOND=0",
+      "targetThreadId": "01a148d0-cb57-73c0-9c6a-dea89cfdab7f"
+    },
+    "automation": {
+      "status": "PAUSED",
+      "rrule": "RRULE:FREQ=HOURLY;BYMINUTE=0,10,20,30,40,50;BYSECOND=0",
+      "targetThreadId": "01a103a3-e07d-7372-81a1-5cf2c58e33bb"
+    }
+  },
+  "run": {
+    "version": 1,
+    "runId": "dda0a470-fa89-42f6-9b2e-7235437e0048",
+    "startedAt": "2026-10-18T07:12:07.524Z",
+    "model": "gpt-6-luna",
+    "articles": [
+      {
+        "site": "brain",
+        "url": "https://brain-market.com/u/konkon00/a/b5kzMwcjMgoTZsNWa0JXY",
+        "startedAt": "2026-10-18T07:12:47.472Z",
+        "steps": {},
+        "stageAttempts": [
+          {
+            "attempt": 1,
+            "code": "HTTP_404"
+          },
+          {
+            "attempt": 2,
+            "code": "HTTP_404"
+          }
+        ],
+        "status": "held",
+        "failure": {
+          "step": "STAGE",
+          "code": "HTTP_404",
+          "attempts": 2
+        },
+        "elapsedMs": 32540
+      },
+      {
+        "site": "note",
+        "url": "https://note.com/loneomakase/n/n8127f3748186",
+        "startedAt": "2026-10-18T07:13:20.176Z",
+        "steps": {
+          "stageMs": 34459,
+          "saveMs": 1079,
+          "syncMs": 101996
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "model": "gpt-6-luna",
+            "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "elapsedMs": 43097,
+            "stageSha256": "62c7bdeda348ee6d54aa4c7f2e361ec079c83f6388ba18a23f54e9ec3d115068",
+            "promptCharacters": 3463,
+            "attachedImages": 1,
+            "stagedImageCount": 1,
+            "sessionId": "01a14ddc-40f7-77f1-9ead-ea61a1712701",
+            "usage": {
+              "input_tokens": 16115,
+              "cached_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 4337,
+              "reasoning_output_tokens": 0
+            },
+            "failureClass": null,
+            "errors": []
+          }
+        ],
+        "id": "note-ce3e498b33404f0d0c866967ad913b40",
+        "metrics": {
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 43097,
+          "stageSha256": "62c7bdeda348ee6d54aa4c7f2e361ec079c83f6388ba18a23f54e9ec3d115068",
+          "promptCharacters": 3463,
+          "attachedImages": 1,
+          "stagedImageCount": 1,
+          "sessionId": "01a14ddc-40f7-77f1-9ead-ea61a1712701",
+          "usage": {
+            "input_tokens": 16115,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4337,
+            "reasoning_output_tokens": 0
+          },
+          "failureClass": null,
+          "errors": []
+        },
+        "fingerprint": "88db4dce0e5bb34b29eff655b374ee2901b649da21409aa563daae1f6855f9a0",
+        "status": "synced",
+        "publicComplete": true,
+        "elapsedMs": 190574
+      },
+      {
+        "site": "tips",
+        "url": "https://tips.jp/u/orbital-ai/a/LzV3JWMs",
+        "startedAt": "2026-10-18T07:16:30.902Z",
+        "steps": {
+          "stageMs": 25387
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "failureClass": "PUBLIC_IMAGES_UNCONFIRMED"
+          },
+          {
+            "attempt": 2,
+            "failureClass": "PUBLIC_IMAGES_UNCONFIRMED"
+          }
+        ],
+        "status": "held",
+        "failure": {
+          "step": "EVALUATE",
+          "code": "PUBLIC_IMAGES_UNCONFIRMED",
+          "attempts": 2
+        },
+        "elapsedMs": 29859
+      },
+      {
+        "site": "brain",
+        "url": "https://brain-market.com/u/segmane/a/b4kzMwcjMgoTZsNWa0JXY",
+        "startedAt": "2026-10-18T07:17:00.908Z",
+        "steps": {
+          "stageMs": 72643,
+          "saveMs": 1591,
+          "syncMs": 93749
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "model": "gpt-6-luna",
+            "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "elapsedMs": 40750,
+            "stageSha256": "e1a37601b9957fe7d7819514fc19d5ee84116e3fc511248c8b9e3c1bbd3d5604",
+            "promptCharacters": 3463,
+            "attachedImages": 18,
+            "stagedImageCount": 10,
+            "sessionId": "01a14de0-330c-7a62-a15b-490e74f18bf4",
+            "usage": {
+              "input_tokens": 21366,
+              "cached_input_tokens": 9088,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 4150,
+              "reasoning_output_tokens": 0
+            },
+            "failureClass": null,
+            "errors": []
+          }
+        ],
+        "id": "brain-fe80fd51f65760065922704b9f93fba8",
+        "metrics": {
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 40750,
+          "stageSha256": "e1a37601b9957fe7d7819514fc19d5ee84116e3fc511248c8b9e3c1bbd3d5604",
+          "promptCharacters": 3463,
+          "attachedImages": 18,
+          "stagedImageCount": 10,
+          "sessionId": "01a14de0-330c-7a62-a15b-490e74f18bf4",
+          "usage": {
+            "input_tokens": 21366,
+            "cached_input_tokens": 9088,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4150,
+            "reasoning_output_tokens": 0
+          },
+          "failureClass": null,
+          "errors": []
+        },
+        "fingerprint": "5f330811a6650214322d44838a9c9172ac8c8b7fd6c028882bc94093909b6d1b",
+        "status": "synced",
+        "publicComplete": true,
+        "elapsedMs": 219483
+      },
+      {
+        "site": "note",
+        "url": "https://note.com/jankenpon_gcp/n/n48643dc535a5",
+        "startedAt": "2026-10-18T07:20:40.600Z",
+        "steps": {
+          "stageMs": 32492,
+          "saveMs": 941,
+          "syncMs": 97709
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "model": "gpt-6-luna",
+            "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "elapsedMs": 39914,
+            "stageSha256": "fbbbb5b532b288f88096278dcb8f839d280016f216f913b1dcb8152b2845fbb1",
+            "promptCharacters": 3463,
+            "attachedImages": 3,
+            "stagedImageCount": 3,
+            "sessionId": "01a14de2-ecbc-7651-b982-20ffdfa5d301",
+            "usage": {
+              "input_tokens": 17021,
+              "cached_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 4283,
+              "reasoning_output_tokens": 0
+            },
+            "failureClass": null,
+            "errors": []
+          }
+        ],
+        "id": "note-84b1b2b398056f364ceea8fd335eb9c2",
+        "metrics": {
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 39914,
+          "stageSha256": "fbbbb5b532b288f88096278dcb8f839d280016f216f913b1dcb8152b2845fbb1",
+          "promptCharacters": 3463,
+          "attachedImages": 3,
+          "stagedImageCount": 3,
+          "sessionId": "01a14de2-ecbc-7651-b982-20ffdfa5d301",
+          "usage": {
+            "input_tokens": 17021,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4283,
+            "reasoning_output_tokens": 0
+          },
+          "failureClass": null,
+          "errors": []
+        },
+        "fingerprint": "55ce7058e0397c1def908dda472b576102c40d8856edcd5e15b18672ca772440",
+        "status": "synced",
+        "publicComplete": true,
+        "elapsedMs": 181042
+      },
+      {
+        "site": "tips",
+        "url": "https://tips.jp/u/harupt/a/cQIzpAlk",
+        "startedAt": "2026-10-18T07:23:41.791Z",
+        "steps": {
+          "stageMs": 52136,
+          "saveMs": 1458,
+          "syncMs": 94117
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "model": "gpt-6-luna",
+            "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "elapsedMs": 36985,
+            "stageSha256": "5b29272bb5d81f8e8179f03680008d2865999c696a1944cf8602b5b238795364",
+            "promptCharacters": 3463,
+            "attachedImages": 22,
+            "stagedImageCount": 12,
+            "sessionId": "01a14de5-fb57-7d51-ad34-6cd7674fabc5",
+            "usage": {
+              "input_tokens": 24949,
+              "cached_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 3858,
+              "reasoning_output_tokens": 51
+            },
+            "failureClass": null,
+            "errors": []
+          }
+        ],
+        "id": "tips-harupt-chatgpt-line-sticker-studio-tool-20261014",
+        "metrics": {
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 36985,
+          "stageSha256": "5b29272bb5d81f8e8179f03680008d2865999c696a1944cf8602b5b238795364",
+          "promptCharacters": 3463,
+          "attachedImages": 22,
+          "stagedImageCount": 12,
+          "sessionId": "01a14de5-fb57-7d51-ad34-6cd7674fabc5",
+          "usage": {
+            "input_tokens": 24949,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3858,
+            "reasoning_output_tokens": 51
+          },
+          "failureClass": null,
+          "errors": []
+        },
+        "fingerprint": "657ab322f642b853ba486485e639be5687c26b6b5f66f52439bc93b4803da55b",
+        "status": "synced",
+        "publicComplete": true,
+        "elapsedMs": 195496
+      },
+      {
+        "site": "brain",
+        "url": "https://brain-market.com/u/xshibuxshibux/a/b4czMwcjMgoTZsNWa0JXY",
+        "startedAt": "2026-10-18T07:26:57.441Z",
+        "steps": {
+          "stageMs": 49748
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "failureClass": "PUBLIC_SCOPE_UNCONFIRMED"
+          },
+          {
+            "attempt": 2,
+            "failureClass": "PUBLIC_SCOPE_UNCONFIRMED"
+          }
+        ],
+        "status": "held",
+        "failure": {
+          "step": "EVALUATE",
+          "code": "PUBLIC_SCOPE_UNCONFIRMED",
+          "attempts": 2
+        },
+        "elapsedMs": 58487
+      },
+      {
+        "site": "note",
+        "url": "https://note.com/genial_stilt6328/n/n021e2451f27a",
+        "startedAt": "2026-10-18T07:27:56.127Z",
+        "steps": {},
+        "stageAttempts": [
+          {
+            "attempt": 1,
+            "code": "HTTP_404"
+          },
+          {
+            "attempt": 2,
+            "code": "HTTP_404"
+          }
+        ],
+        "status": "held",
+        "failure": {
+          "step": "STAGE",
+          "code": "HTTP_404",
+          "attempts": 2
+        },
+        "elapsedMs": 14804
+      },
+      {
+        "site": "tips",
+        "url": "https://tips.jp/u/rainai/a/jK9xuCI4",
+        "startedAt": "2026-10-18T07:28:11.040Z",
+        "steps": {
+          "stageMs": 25737,
+          "saveMs": 1399,
+          "syncMs": 97055
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "model": "gpt-6-luna",
+            "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "elapsedMs": 43706,
+            "stageSha256": "7a8d304d6496f9e22b886b830a77a2437695895f2b6d977c39a4363625c94462",
+            "promptCharacters": 3463,
+            "attachedImages": 1,
+            "stagedImageCount": 1,
+            "sessionId": "01a14de9-a880-7d91-9938-83d39965b86c",
+            "usage": {
+              "input_tokens": 18059,
+              "cached_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 4550,
+              "reasoning_output_tokens": 377
+            },
+            "failureClass": null,
+            "errors": []
+          }
+        ],
+        "id": "tips-rainai-claude-side-income-textbook-20261014",
+        "metrics": {
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 43706,
+          "stageSha256": "7a8d304d6496f9e22b886b830a77a2437695895f2b6d977c39a4363625c94462",
+          "promptCharacters": 3463,
+          "attachedImages": 1,
+          "stagedImageCount": 1,
+          "sessionId": "01a14de9-a880-7d91-9938-83d39965b86c",
+          "usage": {
+            "input_tokens": 18059,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4550,
+            "reasoning_output_tokens": 377
+          },
+          "failureClass": null,
+          "errors": []
+        },
+        "fingerprint": "8e502c56a759a3a64437dc077cd9d6e4b8ce8b51f2032ef6a2a7b8dd7fdfb8bd",
+        "status": "synced",
+        "publicComplete": true,
+        "elapsedMs": 175851
+      },
+      {
+        "site": "brain",
+        "url": "https://brain-market.com/u/y0cchan/a/b4YzMwcjMgoTZsNWa0JXY",
+        "startedAt": "2026-10-18T07:31:07.038Z",
+        "steps": {
+          "stageMs": 30600,
+          "saveMs": 3053,
+          "syncMs": 124101
+        },
+        "stageAttempts": [],
+        "evaluationAttempts": [
+          {
+            "attempt": 1,
+            "model": "gpt-6-luna",
+            "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "elapsedMs": 42848,
+            "stageSha256": "3eba91f4d070cd0cab03ba4117a031254bd0f386089cbb8a2768ec651b601807",
+            "promptCharacters": 3463,
+            "attachedImages": 3,
+            "stagedImageCount": 3,
+            "sessionId": "01a14dec-75d2-7ed1-828c-2c9e31d052c3",
+            "usage": {
+              "input_tokens": 15209,
+              "cached_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 4340,
+              "reasoning_output_tokens": 0
+            },
+            "failureClass": null,
+            "errors": []
+          }
+        ],
+        "id": "brain-a4cc18f0b721892e0281a9973454bad3",
+        "metrics": {
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 42848,
+          "stageSha256": "3eba91f4d070cd0cab03ba4117a031254bd0f386089cbb8a2768ec651b601807",
+          "promptCharacters": 3463,
+          "attachedImages": 3,
+          "stagedImageCount": 3,
+          "sessionId": "01a14dec-75d2-7ed1-828c-2c9e31d052c3",
+          "usage": {
+            "input_tokens": 15209,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4340,
+            "reasoning_output_tokens": 0
+          },
+          "failureClass": null,
+          "errors": []
+        },
+        "fingerprint": "dbba21bbb8f66fa6cf5466bd80bad023cb590be85a127ec8b3c6343902a5483a",
+        "status": "synced",
+        "publicComplete": true,
+        "elapsedMs": 213027
+      }
+    ],
+    "steps": [
+      {
+        "step": "PULL",
+        "elapsedMs": 22037,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 19662,
+        "exitCode": 1
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 12395,
+        "exitCode": 1
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 34458,
+        "exitCode": 0
+      },
+      {
+        "step": "SYNC",
+        "elapsedMs": 92646,
+        "exitCode": 0
+      },
+      {
+        "step": "VERIFY",
+        "elapsedMs": 9342,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 25386,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 72612,
+        "exitCode": 0
+      },
+      {
+        "step": "SYNC",
+        "elapsedMs": 85299,
+        "exitCode": 0
+      },
+      {
+        "step": "VERIFY",
+        "elapsedMs": 8416,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 32491,
+        "exitCode": 0
+      },
+      {
+        "step": "SYNC",
+        "elapsedMs": 88700,
+        "exitCode": 0
+      },
+      {
+        "step": "VERIFY",
+        "elapsedMs": 9006,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 52135,
+        "exitCode": 0
+      },
+      {
+        "step": "SYNC",
+        "elapsedMs": 85691,
+        "exitCode": 0
+      },
+      {
+        "step": "VERIFY",
+        "elapsedMs": 8417,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 49720,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 8092,
+        "exitCode": 1
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 6695,
+        "exitCode": 1
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 25736,
+        "exitCode": 0
+      },
+      {
+        "step": "SYNC",
+        "elapsedMs": 89301,
+        "exitCode": 0
+      },
+      {
+        "step": "VERIFY",
+        "elapsedMs": 7752,
+        "exitCode": 0
+      },
+      {
+        "step": "STAGE",
+        "elapsedMs": 30598,
+        "exitCode": 0
+      },
+      {
+        "step": "SYNC",
+        "elapsedMs": 112249,
+        "exitCode": 0
+      },
+      {
+        "step": "VERIFY",
+        "elapsedMs": 11757,
+        "exitCode": 0
+      }
+    ],
+    "status": "checkpoint",
+    "revisionRecovery": [],
+    "endedAt": "2026-10-18T07:34:50.583Z",
+    "elapsedMs": 1363059,
+    "synced": 6,
+    "completedAndSynced": 6
+  },
+  "failureCounts": {
+    "HTTP_404": 2,
+    "PUBLIC_IMAGES_UNCONFIRMED": 1,
+    "PUBLIC_SCOPE_UNCONFIRMED": 1
+  },
+  "retryQueue": [
+    {
+      "site": "brain",
+      "url": "https://brain-market.com/u/konkon00/a/b5kzMwcjMgoTZsNWa0JXY",
+      "failure": {
+        "step": "STAGE",
+        "code": "HTTP_404",
+        "attempts": 2
+      },
+      "processingBlocker": {
+        "code": "pipeline_error",
+        "status": "OPEN",
+        "source": "execution_error",
+        "evidence": "STAGE:HTTP_404",
+        "observedAt": "2026-10-18T07:13:20.008Z",
+        "failureCount": 1,
+        "retryAfter": "2026-10-18T08:13:20.008Z"
+      }
+    },
+    {
+      "site": "tips",
+      "url": "https://tips.jp/u/orbital-ai/a/LzV3JWMs",
+      "failure": {
+        "step": "EVALUATE",
+        "code": "PUBLIC_IMAGES_UNCONFIRMED",
+        "attempts": 2
+      },
+      "processingBlocker": {
+        "code": "pipeline_error",
+        "status": "OPEN",
+        "source": "execution_error",
+        "evidence": "EVALUATE:PUBLIC_IMAGES_UNCONFIRMED",
+        "observedAt": "2026-10-18T07:17:00.756Z",
+        "failureCount": 1,
+        "retryAfter": "2026-10-18T08:17:00.756Z"
+      }
+    },
+    {
+      "site": "brain",
+      "url": "https://brain-market.com/u/xshibuxshibux/a/b4czMwcjMgoTZsNWa0JXY",
+      "failure": {
+        "step": "EVALUATE",
+        "code": "PUBLIC_SCOPE_UNCONFIRMED",
+        "attempts": 2
+      },
+      "processingBlocker": {
+        "code": "pipeline_error",
+        "status": "OPEN",
+        "source": "execution_error",
+        "evidence": "EVALUATE:PUBLIC_SCOPE_UNCONFIRMED",
+        "observedAt": "2026-10-18T07:27:55.898Z",
+        "failureCount": 1,
+        "retryAfter": "2026-10-18T08:27:55.898Z"
+      }
+    },
+    {
+      "site": "note",
+      "url": "https://note.com/genial_stilt6328/n/n021e2451f27a",
+      "failure": {
+        "step": "STAGE",
+        "code": "HTTP_404",
+        "attempts": 2
+      },
+      "processingBlocker": {
+        "code": "pipeline_error",
+        "status": "OPEN",
+        "source": "execution_error",
+        "evidence": "STAGE:HTTP_404",
+        "observedAt": "2026-10-18T07:28:10.926Z",
+        "failureCount": 1,
+        "retryAfter": "2026-10-18T08:28:10.926Z"
+      }
+    }
+  ],
+  "metrics": {
+    "modelCallCount": 6,
+    "allModelSessionsDistinct": true,
+    "inputTokens": 112719,
+    "successfulArticlesMeanElapsedMs": 195912.16666666666
+  },
+  "postconditions": {
+    "processExitCode": 0,
+    "launchdIdle": true,
+    "leaseReleased": true,
+    "activeArticle": null,
+    "pendingSyncCount": 0,
+    "deferredSaveCount": 0,
+    "stagingEntryCount": 0,
+    "notificationCounts": [
+      {
+        "status": "sent",
+        "count": 1
+      }
+    ],
+    "interimPlistPresent": false,
+    "interimLaunchdRegistered": false
+  },
+  "publicUI": {
+    "articleId": "note-ce3e498b33404f0d0c866967ad913b40",
+    "score": 33,
+    "screenshot": "verification/2026-10-18-first-production-card.png",
+    "dom": "verification/2026-10-18-first-production-card.txt",
+    "capturedAt": "2026-10-18T07:17:48.715Z",
+    "sha256": "e0430b49ebf12c405348005d03527da5b806327bca15a0945b2bc281cdf220d2"
+  }
+}

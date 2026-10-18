@@ -1,0 +1,63 @@
+- banner:
+  - paragraph: PAID ARTICLE REVIEW
+  - heading "記事評価" [level=1]
+  - paragraph: 公開無料部分の評価と、新着記事の処理状況。
+- main:
+  - strong: 評価 1件 / 全1093件
+  - text: サイト
+  - combobox "サイト":
+    - option "すべて" [selected]
+    - option "Brain"
+    - option "note"
+    - option "Tips"
+  - text: 判定
+  - combobox "判定":
+    - option "すべて" [selected]
+    - option "購入推奨"
+    - option "保留"
+    - option "見送り"
+  - text: 並び順
+  - combobox "並び順":
+    - option "取得順" [selected]
+    - option "総合点 高い順"
+    - option "総合点 低い順"
+    - option "価格 安い順"
+    - option "価格 高い順"
+  - text: 検索
+  - searchbox "検索" [active]: 夫の給与振込口座
+  - checkbox "お気に入りのみ"
+  - text: お気に入りのみ
+  - status
+  - paragraph:
+    - text: 総合点＝記事品質とあなたへの適合の平均（100点満点）。
+    - generic: 50点以下
+    - generic: 51〜79点
+    - generic: 80点以上
+    - text: でカードを色分け。販売設計と購入判定は別に確認します。
+  - heading "評価済みの記事" [level=2]
+  - generic: 日付ごとに開閉（並び替えは日付内）
+  - status
+  - generic "2026年10月18日（日） 1件 80点以上 0件 51〜79点 0件":
+    - strong: 2026年10月18日（日）
+    - generic: 1件
+    - generic: 80点以上 0件
+    - generic: 51〜79点 0件
+  - article:
+    - generic: note · 家計管理
+    - strong: 33/100点
+    - button "お気に入りに追加": ☆
+    - button "夫の給与振込口座を知らないまま家計を任された妻へ｜夫の隠れ借金を気づかれず探る確認手順｜ローンおまかせ 記事品質 61.25 適合 3.75 販売設計 55 無料部分は、給与口座が見えないことだけで借金と断定せず、閲覧を認められた家計資料で不足や不明支出を整理し、無断開封・認証… 取得時 ¥8,000 最終取得 10/18 16:13 見送り":
+      - heading "夫の給与振込口座を知らないまま家計を任された妻へ｜夫の隠れ借金を気づかれず探る確認手順｜ローンおまかせ" [level=2]
+      - generic: 記事品質
+      - strong: "61.25"
+      - generic: 適合
+      - strong: "3.75"
+      - generic: 販売設計
+      - strong: "55"
+      - paragraph: 無料部分は、給与口座が見えないことだけで借金と断定せず、閲覧を認められた家計資料で不足や不明支出を整理し、無断開封・認証…
+      - generic: 取得時 ¥8,000
+      - time: 最終取得 10/18 16:13
+      - generic: 見送り
+  - generic "新着・評価待ちの記事 評価完了 49/150件 · 未完了 101件 · 対象外 0件 · 1件表示":
+    - strong: 新着・評価待ちの記事
+    - generic: 評価完了 49/150件 · 未完了 101件 · 対象外 0件 · 1件表示
