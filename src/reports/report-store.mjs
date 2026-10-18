@@ -5,9 +5,68 @@ import { validateAndBuildReport } from './codex-report.mjs';
 import { axisLabels, groupLabels } from '../evaluation/axis-labels.mjs';
 import { loadPurchasedArticles } from '../purchases/owned-articles.mjs';
 import { evaluationCompletion } from './completion.mjs';
+import { assertPipelineLease } from '../operations/lease-guard.mjs';
+import { acquireFileLock } from '../operations/file-lock.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const safeReportName = name => /^[a-z0-9][a-z0-9_-]{0,79}\.json$/.test(name);
+async function reconcileRevision(id, baseDir, check = assertPipelineLease) {
+  const root = join(baseDir, 'report-revisions', id);
+  const names = await readdir(root).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  const revisions = [];
+  for (const name of names.filter(n => /^[a-f0-9-]{36}$/.test(n))) {
+    const text = await optionalRead(join(root, name, 'revision.json'));
+    if (text) revisions.push({ meta: JSON.parse(text), dir: join(root, name) });
+  }
+  revisions.sort((a, b) => String(b.meta.revisedAt).localeCompare(String(a.meta.revisedAt)));
+  const revision = revisions[0];
+  if (!revision || revision.meta.status !== 'prepared') return;
+  const { meta, dir } = revision;
+  const currentJSON = await optionalRead(join(baseDir, 'reports', `${id}.json`));
+  const nextJSON = await optionalRead(join(dir, 'next-report.json'));
+  if (meta.reportId !== id || !currentJSON || !nextJSON || digest(nextJSON) !== meta.sha256
+    || ![meta.expectedSha256, meta.sha256].includes(digest(currentJSON))) throw new Error('REPORT_REVISION_RECOVERY_REQUIRED');
+  const commit = digest(currentJSON) === meta.sha256;
+  const nextReport = JSON.parse(nextJSON);
+  if (nextReport.id !== id) throw new Error('REPORT_REVISION_RECOVERY_REQUIRED');
+  const targets = [['writing-notes', 'writing-note.md'], ['evaluation-reports', 'evaluation.md'], ['reports', 'report.json']];
+  const files = [];
+  for (const [folder, name] of targets) {
+    const path = join(baseDir, folder, `${id}.${folder === 'reports' ? 'json' : 'md'}`);
+    const oldText = await optionalRead(join(dir, name)), nextText = await optionalRead(join(dir, `next-${name}`));
+    const current = await optionalRead(path);
+    if (nextText === null || current !== oldText && current !== nextText) throw new Error('REPORT_REVISION_RECOVERY_REQUIRED');
+    if (folder === 'reports' && (oldText === null || digest(oldText) !== meta.expectedSha256)
+      || folder === 'evaluation-reports' && nextText !== renderEvaluationMarkdown(nextReport)
+      || folder === 'writing-notes' && nextText !== `${nextReport.writingReferenceMarkdown.trim()}\n`)
+      throw new Error('REPORT_REVISION_RECOVERY_REQUIRED');
+    files.push({ path, text: commit ? nextText : oldText });
+  }
+  for (const file of files) {
+    await check();
+    if (file.text === null) await unlink(file.path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    else await replaceAtomically(file.path, file.text);
+  }
+  await check();
+  await replaceAtomically(join(dir, 'revision.json'), `${JSON.stringify({ ...meta, status: commit ? 'completed' : 'rolled_back', recoveredAt: new Date().toISOString() }, null, 2)}\n`);
+}
+export async function recoverReportRevisions(baseDir = resolve('.app-data'), { check = assertPipelineLease } = {}) {
+  const root = join(baseDir, 'report-revision-locks');
+  const names = await readdir(root).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  const results = [];
+  for (const name of names.filter(n => /^[a-z0-9][a-z0-9_-]{0,79}\.lock$/.test(n))) {
+    await check();
+    const path = join(root, name), id = name.slice(0, -5);
+    let lock;
+    try { lock = await acquireFileLock(path, 'REPORT_REVISION_IN_PROGRESS', { mutexDir: join(baseDir, 'operations') }); }
+    catch (error) { if (error.message === 'REPORT_REVISION_IN_PROGRESS') continue; throw error; }
+    let preserve = false;
+    try { await reconcileRevision(id, baseDir, check); results.push({ id, status: 'recovered' }); }
+    catch { preserve = true; results.push({ id, status: 'recovery_required' }); }
+    finally { await lock.close({ preserve }); }
+  }
+  return results;
+}
 const escapeMarkdown = value => String(value).replace(/[\\`*_[\]{}()#+!|]/g, '\\$&');
 const decisionLabel = Object.freeze({ buy: '購入推奨', hold: '保留', skip: '見送り' });
 export function renderEvaluationMarkdown(report) {
@@ -44,6 +103,7 @@ function urlKey(value) {
   return digest(`${url.hostname}${url.pathname.replace(/\/+$/, '') || '/'}`);
 }
 async function writeExclusive(path, content) {
+  await assertPipelineLease();
   const temp = `${path}.${randomUUID()}.tmp`;
   const handle = await open(temp, 'wx', 0o600);
   try { await handle.writeFile(content, 'utf8'); await handle.sync(); } finally { await handle.close(); }
@@ -58,6 +118,7 @@ async function writeOrReuse(path, content) {
   }
 }
 async function replaceAtomically(path, content) {
+  await assertPipelineLease();
   const temp = `${path}.${randomUUID()}.tmp`;
   const handle = await open(temp, 'wx', 0o600);
   try {
@@ -132,6 +193,38 @@ export async function saveCodexReport({ input, settings, baseDir = resolve('.app
   return { status: 'saved', reportPath, notePath, evaluationPath, sha256: hash, report };
 }
 
+// Restore missing artifacts from the exact saved JSON, without recalculating it
+// under newer settings. Share the revision lock with completeCodexReport.
+export async function repairCodexReport({ id, expectedSha256, baseDir = resolve('.app-data') }) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id ?? '')) throw new Error('INVALID_REPORT_ID');
+  if (!/^[a-f0-9]{64}$/.test(expectedSha256 ?? '')) throw new Error('EXPECTED_SHA256_REQUIRED');
+  const locksDir = join(baseDir, 'report-revision-locks');
+  await mkdir(locksDir, { recursive: true, mode: 0o700 });
+  const lockPath = join(locksDir, `${id}.lock`);
+  const lock = await acquireFileLock(lockPath, 'REPORT_REVISION_IN_PROGRESS', { mutexDir: join(baseDir, 'operations') });
+  let preserve = false;
+  try {
+    try { await reconcileRevision(id, baseDir); } catch (error) { preserve = true; throw error; }
+    const reportPath = join(baseDir, 'reports', `${id}.json`);
+    const oldJSON = await optionalRead(reportPath);
+    if (oldJSON === null) throw new Error('REPORT_TO_REVISE_NOT_FOUND');
+    if (digest(oldJSON) !== expectedSha256) throw new Error('REPORT_REVISION_STALE');
+    const report = JSON.parse(oldJSON);
+    if (report.id !== id || !evaluationCompletion(report).complete) throw new Error('REPAIR_REQUIRES_COMPLETE_REPORT');
+    const notePath = join(baseDir, 'writing-notes', `${id}.md`);
+    const evaluationPath = join(baseDir, 'evaluation-reports', `${id}.md`);
+    await mkdir(join(baseDir, 'writing-notes'), { recursive: true, mode: 0o700 });
+    await mkdir(join(baseDir, 'evaluation-reports'), { recursive: true, mode: 0o700 });
+    for (const [path, content] of [[notePath, `${report.writingReferenceMarkdown.trim()}\n`],
+      [evaluationPath, renderEvaluationMarkdown(report)]]) {
+      const previous = await optionalRead(path);
+      if (previous === null) await writeOrReuse(path, content);
+      else if (previous === '') await replaceAtomically(path, content);
+    }
+    return { status: 'repaired', reportPath, notePath, evaluationPath, sha256: expectedSha256, report };
+  } finally { await lock.close({ preserve }); }
+}
+
 // 部分評価を、同じID・URLの確認済み完成版へ移す専用経路。
 // 旧版ハッシュで競合を検出し、三ファイルの旧版を退避してからJSONを最後に確定する。
 export async function completeCodexReport({ input, settings, expectedSha256, baseDir = resolve('.app-data') }) {
@@ -144,12 +237,10 @@ export async function completeCodexReport({ input, settings, expectedSha256, bas
   const locksDir = join(baseDir, 'report-revision-locks');
   await mkdir(locksDir, { recursive: true, mode: 0o700 });
   const lockPath = join(locksDir, `${report.id}.lock`);
-  let lock;
-  try { lock = await open(lockPath, 'wx', 0o600); }
-  catch (error) { if (error.code === 'EEXIST') throw new Error('REPORT_REVISION_IN_PROGRESS'); throw error; }
+  const lock = await acquireFileLock(lockPath, 'REPORT_REVISION_IN_PROGRESS', { mutexDir: join(baseDir, 'operations') });
   let keepLock = false, revisionPath;
   try {
-    await lock.writeFile(`${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`);
+    try { await reconcileRevision(report.id, baseDir); } catch (error) { keepLock = true; throw error; }
     const oldJSON = await optionalRead(reportPath);
     if (oldJSON === null) throw new Error('REPORT_TO_REVISE_NOT_FOUND');
     if (digest(oldJSON) !== expectedSha256) throw new Error('REPORT_REVISION_STALE');
@@ -197,8 +288,7 @@ export async function completeCodexReport({ input, settings, expectedSha256, bas
     }
     return { status: 'completed', reportPath, notePath, evaluationPath, revisionPath, sha256: hash, report };
   } finally {
-    await lock.close();
-    if (!keepLock) await unlink(lockPath);
+    await lock.close({ preserve: keepLock });
   }
 }
 

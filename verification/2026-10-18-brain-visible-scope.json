@@ -1,0 +1,22 @@
+{
+  "observedAt": "2026-10-17T20:59:54.238Z",
+  "verifiedAt": "2026-10-17T21:02:05.068099+00:00",
+  "site": "brain",
+  "url": "https://brain-market.com/u/japongo/a/b1ADNwcjMgoTZsNWa0JXY",
+  "status": "staged",
+  "coverage": "scoped_visible_text_and_pixels",
+  "scopeCapture": {
+    "resolvedUnits": 1,
+    "originalCoverage": "partial_visible_text",
+    "originalOmittedUnits": 1,
+    "originalOmittedReasons": {
+      "fade_overlap": 1
+    }
+  },
+  "imageCount": 1,
+  "pngCount": 1,
+  "pngSha256": "98714a17f05bc9284a3ad450b903ca5409930ee7d0c954458796b7ca592d73c5",
+  "visuallyChecked": true,
+  "note": "通常表示のフェードが残った公開段落のみ。購入境界後を含まない。検証後に一時本文・PNGを削除。",
+  "temporaryFilesDeleted": true
+}

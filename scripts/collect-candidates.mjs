@@ -2,6 +2,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { loadPlaywright } from './load-playwright.mjs';
+import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
 import { appendUniqueListings, discoveryLimitReached, mergeDiscovery, normalizeListing } from '../src/discovery/model.mjs';
 import { queueCounts, refreshEvaluationQueue } from '../src/discovery/evaluation-queue.mjs';
 import { listReports, loadReportStates } from '../src/reports/report-store.mjs';
@@ -244,6 +245,7 @@ const state = mergeDiscovery(previous, results, runAt, { new: newLimit, popular:
 state.latest = await saveBatch(state.latest, { date: batchDate, repair });
 await mkdir(directory, { recursive: true, mode: 0o700 });
 const temporary = `${statePath}.tmp-${process.pid}`;
+await assertPipelineLease();
 await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
 await rename(temporary, statePath);
 const queuePath = resolve(directory, 'evaluation-queue.json');
@@ -253,6 +255,7 @@ catch (error) { if (error.code !== 'ENOENT') throw error; }
 const reports = await listReports();
 const queue = refreshEvaluationQueue(oldQueue, state.latest, reports, runAt, { reportStates: await loadReportStates(reports) });
 const temporaryQueuePath = `${queuePath}.tmp-${process.pid}`;
+await assertPipelineLease();
 await writeFile(temporaryQueuePath, `${JSON.stringify(queue, null, 2)}\n`, { mode: 0o600 });
 await rename(temporaryQueuePath, queuePath);
 const counts = queueCounts(queue);

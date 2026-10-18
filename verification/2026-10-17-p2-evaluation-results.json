@@ -1,0 +1,221 @@
+{
+  "status": "complete_reviewed",
+  "model": "gpt-6-luna",
+  "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+  "cliVersion": "0.162.0-alpha.17.2",
+  "oldCliVersion": "0.145.0",
+  "oldCliRejectedLuna": true,
+  "article": {
+    "author": null,
+    "site": "note",
+    "title": "【2026年10月最新】11月の電気代が上がる理由と、今すぐできる節約チェック7つ｜細々",
+    "url": "https://note.com/lithe_donkey8591/n/ne03a6eec7cd3"
+  },
+  "evaluationExitCode": 0,
+  "saveExitCode": 0,
+  "files": [
+    {
+      "path": "/private/tmp/article-pipeline-trial-iSqRlh/project/.app-data/reports/note-49599852df6238c494521fd473b6c7c1.json",
+      "bytes": 14065
+    },
+    {
+      "path": "/private/tmp/article-pipeline-trial-iSqRlh/project/.app-data/evaluation-reports/note-49599852df6238c494521fd473b6c7c1.md",
+      "bytes": 11875
+    },
+    {
+      "path": "/private/tmp/article-pipeline-trial-iSqRlh/project/.app-data/writing-notes/note-49599852df6238c494521fd473b6c7c1.md",
+      "bytes": 1441
+    }
+  ],
+  "metrics": {
+    "model": "gpt-6-luna",
+    "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "elapsedMs": 32207,
+    "stageSha256": "f0b89a126dc2c6c754e26de91520f4b6aeddf50a6941dfd508b87616a0377af0",
+    "promptCharacters": 3334,
+    "attachedImages": 1,
+    "stagedImageCount": 1,
+    "sessionId": "01a14960-fec2-7ac1-ac74-f233ed9ead46",
+    "usage": {
+      "input_tokens": 16956,
+      "cached_input_tokens": 0,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 3758,
+      "reasoning_output_tokens": 278
+    },
+    "failureClass": null,
+    "errors": []
+  },
+  "axesComparison": [
+    {
+      "id": "F1",
+      "label": "現在の課題との一致",
+      "old": 2,
+      "new": 1,
+      "delta": -1
+    },
+    {
+      "id": "F2",
+      "label": "具体的な使い道",
+      "old": 2,
+      "new": 1,
+      "delta": -1
+    },
+    {
+      "id": "F3",
+      "label": "経験・環境との適合",
+      "old": 4,
+      "new": 3,
+      "delta": -1
+    },
+    {
+      "id": "F4",
+      "label": "既知の知識との差分",
+      "old": null,
+      "new": null,
+      "delta": null
+    },
+    {
+      "id": "F5",
+      "label": "時期・作業時間との適合",
+      "old": 3,
+      "new": 2,
+      "delta": -1
+    },
+    {
+      "id": "M1",
+      "label": "対象読者と悩みの具体性",
+      "old": 3,
+      "new": 2,
+      "delta": -1
+    },
+    {
+      "id": "M2",
+      "label": "読後の価値と変化",
+      "old": 2,
+      "new": 2,
+      "delta": 0
+    },
+    {
+      "id": "M3",
+      "label": "選ぶ理由と差別化",
+      "old": 2,
+      "new": 1,
+      "delta": -1
+    },
+    {
+      "id": "M4",
+      "label": "信頼材料と説明の誠実さ",
+      "old": 2,
+      "new": 2,
+      "delta": 0
+    },
+    {
+      "id": "M5",
+      "label": "商品内容と価格の説明",
+      "old": 2,
+      "new": 2,
+      "delta": 0
+    },
+    {
+      "id": "M6",
+      "label": "理解から購入までの導線",
+      "old": 2,
+      "new": 1,
+      "delta": -1
+    },
+    {
+      "id": "Q1",
+      "label": "テーマと対象読者の明確さ",
+      "old": 3,
+      "new": 2,
+      "delta": -1
+    },
+    {
+      "id": "Q2",
+      "label": "説明の具体性",
+      "old": 2,
+      "new": 1,
+      "delta": -1
+    },
+    {
+      "id": "Q3",
+      "label": "主張を支える説明",
+      "old": 2,
+      "new": 2,
+      "delta": 0
+    },
+    {
+      "id": "Q4",
+      "label": "適用条件と限界の説明",
+      "old": 3,
+      "new": 2,
+      "delta": -1
+    },
+    {
+      "id": "Q5",
+      "label": "構成と読みやすさ",
+      "old": 3,
+      "new": 3,
+      "delta": 0
+    }
+  ],
+  "oldEvaluationId": "note-lithe-electricity-november-20261015",
+  "oldEvaluatedAt": "2026-10-14T17:22:40.000Z",
+  "newEvaluatedAt": "2026-10-17T10:20:55.008Z",
+  "comparisonLimit": "取得日時と画像確認範囲が異なる。採点品質の優劣を断定する比較ではない。",
+  "stagingDeletedAfterSave": true,
+  "originalModeReferenceInputTokensApprox": 178000,
+  "inputReductionVsReferenceApprox": 0.9047415730337078,
+  "tests": {
+    "passed": 215,
+    "failed": 0,
+    "skipped": 0,
+    "command": "node --test tests/*.test.mjs",
+    "log": "/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/reviews/p2/round-3/tests.log",
+    "nodeVersion": "v24.19.0",
+    "isolatedCopy": true,
+    "browserLaunchPermission": true
+  },
+  "review": {
+    "status": "passed",
+    "externalReviewAuthorized": true,
+    "reviewExecuted": true,
+    "destination": "Claude Code / Anthropic",
+    "files": 22,
+    "characters": 120474,
+    "promptPath": "/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/reviews/p2/review-prompt.txt",
+    "manifestPath": "/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/reviews/p2/manifest.json",
+    "lastError": "OAuth session expired and could not be refreshed",
+    "totalCostUSD": 0,
+    "userTerminalLoggedIn": true,
+    "agentExecutionLoggedIn": false,
+    "manualRunner": "/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/reviews/p2/run-review.sh",
+    "round": 3,
+    "round1Conclusion": "CHANGES_REQUIRED",
+    "round1Path": "/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/reviews/p2/round-1/review-response.json",
+    "executionCwd": "/private/tmp",
+    "safeMode": true,
+    "verdict": "PASS",
+    "responsePath": "/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/reviews/p2/round-3/review-response.json"
+  },
+  "nightThread": {
+    "threadId": "01a148d0-cb57-73c0-9c6a-dea89cfdab7f",
+    "modelRequested": "gpt-6-luna",
+    "title": "新方式・夜間記事評価（Luna）",
+    "scheduled": false
+  },
+  "concurrentUpdateProtection": {
+    "expectedHashCapturedBeforeModel": true,
+    "testAdded": true,
+    "changedReportPreserved": true
+  },
+  "reviewFixes": [
+    "canonical_query_free_urls",
+    "locked_hash_pinned_repair_cli",
+    "repair_cli_success_and_stale_tests",
+    "realpath_cwd",
+    "structured_error_classification",
+    "disabled_web_search_and_direct_tool_event_guard"
+  ]
+}

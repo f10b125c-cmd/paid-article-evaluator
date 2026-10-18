@@ -16,6 +16,9 @@ function holdingReason(entry, saved, url) {
     token_limit: ['トークン上限（実行エラー確認済み）', '上限の種類と再開条件を確認し、同じタスクから再開', 'execution_error'],
     usage_limit: ['利用枠上限（実行エラー確認済み）', '記録された利用枠の回復後に同じタスクから再開', 'execution_error'],
     runtime_limit: ['実行枠の終了（エラー確認済み）', '保存した位置から次の起動で再開', 'execution_error'],
+    pipeline_error: ['スクリプト処理の技術的保留', '記録された工程とエラーを確認し、次の毎時起動で再試行', 'execution_error'],
+    authentication: ['認証エラー', '実行用の認証を確認し、次の毎時起動で再試行', 'execution_error'],
+    model_unavailable: ['指定モデルを利用できない', 'Lunaの利用可否とCLI設定を確認', 'execution_error'],
     approval_required: ['承認待ち（対象操作の記録あり）', '必要な承認と操作を具体的に報告し、他の記事を継続', 'approval_request'],
   };
   const known = blockerTypes[blocker?.code];
@@ -23,7 +26,8 @@ function holdingReason(entry, saved, url) {
     && typeof blocker.evidence === 'string' && blocker.evidence.trim()
     && typeof blocker.observedAt === 'string' && blocker.observedAt.trim()
     && Number.isFinite(new Date(blocker.observedAt).getTime()))
-    return { key: blocker.code, label: known[0], next: known[1], at: blocker.observedAt };
+    return { key: blocker.code, label: known[0], next: known[1], at: blocker.observedAt,
+      codes: /^[A-Z][A-Z0-9_]+:[A-Z][A-Z0-9_]+$/.test(blocker.evidence) ? [blocker.evidence] : [] };
   const report = saved?.report;
   if (saved?.revisionInProgress)
     return { key: 'revision', label: '評価の完成版への更新中（要確定確認）', next: '更新処理と旧版退避を確認し、確定後に再集計' };

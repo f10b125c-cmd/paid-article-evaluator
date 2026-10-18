@@ -1,0 +1,386 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { runPipeline, retryStep, fatalTransition, cleanOwnedStages, prepareMorning, collectionIncomplete, commandFailure, retryDue, technicalRetry } from '../src/pipeline/manager.mjs';
+import { notificationAction, enqueueNotification } from '../src/pipeline/notifications.mjs';
+import { runLease } from '../src/operations/control.mjs';
+import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
+import { acquireFileLock } from '../src/operations/file-lock.mjs';
+import { atomicJSON, readJSON, dueBatchDate, saveBatch } from '../src/operations/batches.mjs';
+import { evaluationIdentity, loadPipelineConfig } from '../src/pipeline/evaluate.mjs';
+import { pipelineInput } from './fixtures/pipeline-input.mjs';
+import { saveCodexReport, recoverReportRevisions, renderEvaluationMarkdown } from '../src/reports/report-store.mjs';
+import { loadSyncRecords, verifyRemoteReports, unverifiedIds } from '../src/pipeline/sync.mjs';
+import { syncRecordPayload } from '../src/cloudflare/sync-sql.mjs';
+import { buildLaunchAgent, nextStart23 } from '../src/pipeline/launchd.mjs';
+import { runCommand } from '../src/pipeline/command.mjs';
+
+const now = new Date('2026-10-17T14:00:00Z');
+const sites = ['brain', 'note', 'tips'];
+const urls = ['https://brain-market.com/u/test/a/article', 'https://note.com/test/n/article', 'https://tips.jp/u/test/a/article'];
+async function setup(t, count = 3) {
+  const cwd = await mkdtemp(join(tmpdir(), 'pipeline-manager-')); t.after(() => rm(cwd, { recursive: true, force: true }));
+  for (const dir of ['config', '.app-data/discovery', '.codex-runtime/pipeline', '.codex-runtime/cloudflare']) await mkdir(join(cwd, dir), { recursive: true });
+  for (const file of ['pipeline.json', 'project-evaluation.json']) await copyFile(join('config', file), join(cwd, 'config', file));
+  const items = Array.from({ length: count }, (_, i) => ({ site: sites[i % 3], url: urls[i % 3] + i, title: '架空資料', genre: 'AI', status: 'pending', firstSeenAt: now.toISOString(), currentNew: true }));
+  const snapshot = { observedAt: now.toISOString(), sources: [], stale: {}, new: Object.fromEntries(sites.map(s => [s, items.filter(e => e.site === s)])), popular: Object.fromEntries(sites.map(s => [s, []])),
+    coverage: Object.fromEntries(sites.flatMap(s => ['new', 'popular'].map(k => [`${s}_${k}`, { status: 'target_reached' }]))) };
+  await atomicJSON(join(cwd, '.app-data/discovery/state.json'), { latest: snapshot });
+  await atomicJSON(join(cwd, '.app-data/discovery/evaluation-queue.json'), { items });
+  await saveBatch(snapshot, { baseDir: join(cwd, '.app-data') });
+  const config = await loadPipelineConfig(cwd), calls = [], evaluated = [];
+  const runner = async options => {
+    const script = options.args[0].split('/').at(-1); calls.push(script);
+    assert.ok(options.env.ARTICLE_PIPELINE_LEASE); assert.ok(options.env.PATH.startsWith(process.execPath.slice(0, process.execPath.lastIndexOf('/'))));
+    if (script === 'stage-public-candidate.mjs') {
+      const [, site, url] = options.args, articleId = createHash('sha256').update(`${site}\n${url}`).digest('hex');
+      const dir = join(cwd, '.codex-runtime/staging', articleId); await mkdir(dir, { recursive: true });
+      await atomicJSON(join(dir, 'article.json'), { status: 'staged', boundaryConfirmed: true, site, url, articleId,
+        title: '架空資料', observedAt: now.toISOString(), coverage: 'scoped_visible_text', blocks: ['架空資料の無料部分'],
+        priceLabels: ['¥1980'], imageCount: 0, images: [], pipelineRunId: options.env.ARTICLE_PIPELINE_RUN_ID });
+    }
+    if (script === 'sync-cloudflare.mjs') {
+      const ids = options.args.slice(1).map(arg => arg.split('=')[1]);
+      const records = await loadSyncRecords(ids, cwd), hashes = Object.fromEntries(records.map(r => [r.report.id, syncRecordPayload(r).fingerprint]));
+      const manifestPath = join(cwd, '.codex-runtime/cloudflare/sync-manifest.json');
+      const previous = await readJSON(manifestPath, {});
+      await atomicJSON(manifestPath, { ...previous, ...hashes, _verified: { ...previous._verified, ...hashes } });
+    }
+    let stdout = '';
+    if (script === 'verify-pipeline-sync.mjs') {
+      const ids = options.args.slice(1).map(arg => arg.split('=')[1]);
+      const records = await loadSyncRecords(ids, cwd);
+      const fingerprints = Object.fromEntries(records.map(r => [r.report.id, syncRecordPayload(r).fingerprint]));
+      stdout = JSON.stringify({ status: 'verified', count: ids.length, fingerprints });
+    }
+    return { code: 0, stdout, stderr: '', elapsedMs: 2 };
+  };
+  const evaluator = async ({ stagedPath }) => {
+    const staged = await readJSON(stagedPath); evaluated.push(staged.url);
+    const input = pipelineInput(evaluationIdentity(staged, { now }));
+    const incoming = join(cwd, '.codex-runtime/incoming'); await mkdir(incoming, { recursive: true });
+    const inputPath = join(incoming, `${input.id}.json`); await atomicJSON(inputPath, input);
+    return { status: 'evaluated', id: input.id, inputPath, stagedPath, metrics: { usage: { input_tokens: 1000 }, elapsedMs: 50 } };
+  };
+  const saver = async ({ evaluation }) => {
+    const input = await readJSON(evaluation.inputPath);
+    const result = await saveCodexReport({ input, settings: await readJSON(join(cwd, 'config/project-evaluation.json')), baseDir: join(cwd, '.app-data') });
+    await rm(evaluation.inputPath); await rm(join(evaluation.stagedPath, '..'), { recursive: true, force: true }); return result;
+  };
+  return { cwd, config, runner, evaluator, saver, calls, evaluated, items, clock: () => now, once: true };
+}
+test('有効リースは同じ所有者でも二重取得せず、期限切れの旧トークンを拒否する', async t => {
+  const f = await setup(t), baseDir = join(f.cwd, '.app-data'), owner = f.config.workerOwner;
+  const first = await runLease('acquire', { owner, baseDir, now, exclusive: true });
+  assert.equal((await runLease('acquire', { owner, baseDir, now, exclusive: true })).acquired, false);
+  const later = new Date(now.getTime() + 16 * 60_000);
+  const next = await runLease('acquire', { owner, baseDir, now: later, exclusive: true });
+  assert.notEqual(first.lease.leaseId, next.lease.leaseId);
+  await assert.rejects(runLease('release', { owner, baseDir, now: later, leaseId: first.lease.leaseId }), /NOT_OWNED/);
+  await assert.rejects(assertPipelineLease({ cwd: f.cwd, now: later.getTime(), env: { ARTICLE_PIPELINE_LEASE: JSON.stringify({ owner, leaseId: first.lease.leaseId }) } }), /NOT_OWNED/);
+});
+test('各工程は最大2回、利用枠・認証エラーと全体上限は即停止する', async () => {
+  for (const [code, expected] of [['NETWORK_FAILED', 2], ['USAGE_LIMIT', 1], ['AUTHENTICATION', 1], ['PIPELINE_TIME_LIMIT', 1]]) {
+    let n = 0; await assert.rejects(retryStep(async () => { n++; throw Error(code); }), new RegExp(code)); assert.equal(n, expected);
+  }
+});
+test('同じ致命エラー3回で1回通知し、回復または別エラーで連続回数をリセットする', () => {
+  let state; const notifications = [];
+  for (let i = 0; i < 5; i++) { const r = fatalTransition(state, 'AUTHENTICATION', now); state = r.streak; notifications.push(r.notify); }
+  assert.deepEqual(notifications, [false, false, true, false, false]);
+  assert.equal(fatalTransition(state, null).streak, null);
+  assert.equal(fatalTransition(state, 'USAGE_LIMIT').streak.count, 1);
+});
+test('3媒体を既存順序で1件ずつ処理し、保存・照合後に次へ進む', async t => {
+  const f = await setup(t); const result = await runPipeline(f);
+  assert.equal(result.status, 'finished', JSON.stringify(result)); assert.equal(result.synced, 3);
+  assert.deepEqual(result.articles.map(a => a.site), sites);
+  assert.equal(f.calls.filter(c => c === 'stage-public-candidate.mjs').length, 3);
+  assert.equal(f.calls.filter(c => c === 'verify-pipeline-sync.mjs').length, 3);
+  assert.deepEqual(await readdir(join(f.cwd, '.codex-runtime/staging')), []);
+  assert.equal(await readJSON(join(f.cwd, '.app-data/operations/run-lease.json')), null);
+});
+test('記事上限でcheckpointとし、未評価があればfinishしない', async t => {
+  const f = await setup(t, 5); const result = await runPipeline({ ...f, maxArticles: 2 });
+  assert.equal(result.status, 'checkpoint'); assert.equal(result.articles.length, 2);
+  assert.ok((await readJSON(join(f.cwd, '.app-data/operations/execution.json'))).active);
+});
+test('同期失敗の次回起動では再採点せず、保存済みデータの同期・内容照合から再開する', async t => {
+  const f = await setup(t, 1); let syncCalls = 0;
+  const fail = async options => options.args[0].endsWith('/sync-cloudflare.mjs')
+    ? (syncCalls++, { code: 1, stdout: '', stderr: '', elapsedMs: 1 }) : f.runner(options);
+  const first = await runPipeline({ ...f, runner: fail }); assert.equal(first.synced, 0); assert.equal(syncCalls, 2);
+  assert.equal(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync).length, 1);
+  const second = await runPipeline(f); assert.equal(second.synced, 1); assert.equal(f.evaluated.length, 1);
+});
+test('利用枠エラーでは次の記事を採点せず理由を残し、通知は3起動目だけ発行する', async t => {
+  const f = await setup(t); let calls = 0;
+  for (let i = 0; i < 4; i++) {
+    const result = await runPipeline({ ...f, evaluator: async () => { calls++; throw Error('USAGE_LIMIT'); } });
+    assert.equal(result.failure, 'USAGE_LIMIT'); assert.equal(result.articles.length, 1);
+  }
+  assert.equal(calls, 4); const messages = await notificationAction('claim', { cwd: f.cwd });
+  assert.equal(messages.delivery.filter(m => m.kind === 'fatal').length, 1);
+  assert.equal((await readJSON(join(f.cwd, '.app-data/discovery/evaluation-queue.json'))).items[0].processingBlocker.code, 'usage_limit');
+});
+test('管理処理の全体時間上限で子工程を中止し、リースと自分のステージを解放する', async t => {
+  const f = await setup(t); f.config.maxRunMs = 50;
+  const runner = async options => {
+    if (options.args[0].endsWith('/pull-review-decisions.mjs')) return new Promise(resolve => options.signal.addEventListener('abort', () => resolve({ aborted: true }), { once: true }));
+    return f.runner(options);
+  };
+  const result = await runPipeline({ ...f, runner }); assert.equal(result.failure, 'PIPELINE_TIME_LIMIT');
+  assert.equal(await readJSON(join(f.cwd, '.app-data/operations/run-lease.json')), null);
+});
+test('手動stagingを削除せず滞留上限で止め、所有記録のある一時本文だけ削除する', async t => {
+  const f = await setup(t, 1), root = join(f.cwd, '.codex-runtime/staging'), manual = join(root, 'a'.repeat(64));
+  await mkdir(manual, { recursive: true }); await atomicJSON(join(manual, 'article.json'), { blocks: ['手動'] });
+  const mine = randomUUID(), work = join(root, '.' + 'b'.repeat(64) + '-abc'); await mkdir(work);
+  await atomicJSON(join(work, '.pipeline-owner.json'), { pipelineRunId: mine });
+  await cleanOwnedStages(f.cwd, [mine]); assert.deepEqual(await readdir(root), ['a'.repeat(64)]);
+  const result = await runPipeline(f); assert.equal(result.failure, 'STAGING_CAPACITY');
+  assert.ok(await readJSON(join(manual, 'article.json')));
+});
+test('6時前は作成せず、6時以降は日付ごと1回、未取得バッチを未取得と報告する', async t => {
+  const f = await setup(t);
+  assert.equal((await prepareMorning({ cwd: f.cwd, now: new Date('2026-10-18T20:59:00Z') })).status, 'before_06');
+  const morning = new Date('2026-10-20T21:00:00Z');
+  assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'prepared');
+  assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'already_prepared');
+  const result = await notificationAction('claim', { cwd: f.cwd });
+  assert.equal(result.delivery.length, 1); assert.match(result.delivery[0].body, /2026-10-20（未取得）/);
+  assert.match(result.delivery[0].body, /取得失敗・未確認/);
+});
+test('通知を同時にclaimしても二重配送せず、実際の配信確認なしにsentにしない', async t => {
+  const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'test', kind: 'fatal', body: '架空の通知' });
+  const claims = await Promise.all([1, 2, 3].map(() => notificationAction('claim', { cwd: f.cwd })));
+  assert.equal(claims.reduce((n, c) => n + c.delivery.length, 0), 1);
+  const message = claims.flatMap(c => c.delivery)[0], options = { cwd: f.cwd, id: message.id, claimId: message.claimId, bodySha: message.bodySha };
+  await assert.rejects(notificationAction('sent', options), /DELIVERY_CONFIRMATION_REQUIRED/);
+  assert.equal((await notificationAction('claim', { cwd: f.cwd, now: new Date('2030-01-01') })).delivery.length, 0);
+  await assert.rejects(notificationAction('retry', options), /NOT_DELIVERED_CONFIRMATION_REQUIRED/);
+  await notificationAction('sent', { ...options, confirmedDelivered: true });
+  await notificationAction('sent', { ...options, confirmedDelivered: true });
+  assert.equal((await notificationAction('peek', { cwd: f.cwd })).claimed.length, 0);
+});
+test('明示的な未配信確認だけが通知の再送を許可する', async t => {
+  const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'test', kind: 'morning', body: '架空の通知' });
+  const message = (await notificationAction('claim', { cwd: f.cwd })).delivery[0];
+  await notificationAction('retry', { cwd: f.cwd, id: message.id, claimId: message.claimId, bodySha: message.bodySha, confirmedNotDelivered: true });
+  assert.equal((await notificationAction('claim', { cwd: f.cwd })).delivery.length, 1);
+});
+test('D1の4要素の内容指紋を照合し、IDが同じでも本文変更を拒否する', async t => {
+  const f = await setup(t, 1); const run = await runPipeline(f), id = run.articles[0].id;
+  const [record] = await loadSyncRecords([id], f.cwd), payload = syncRecordPayload(record);
+  const row = { id, summary_json: payload.summaryJson, report_json: payload.reportJson,
+    evaluation_md: record.evaluationMarkdown, writing_note_md: record.writingNoteMarkdown };
+  const good = await verifyRemoteReports({ ids: [id], cwd: f.cwd, execute: async () => [row] });
+  assert.equal(good.fingerprints[id], run.articles[0].fingerprint);
+  await assert.rejects(verifyRemoteReports({ ids: [id], cwd: f.cwd, execute: async () => [{ ...row, evaluation_md: '改変' }] }), /MISMATCH/);
+  assert.deepEqual(await unverifiedIds([id], { _verified: { [id]: 'a'.repeat(64) } }, f.cwd), [id]);
+});
+test('launchdは毎時0分・絶対パスで起動し、開始日時は次の23時にする', () => {
+  const plist = buildLaunchAgent({ cwd: '/tmp/a&b', node: '/tmp/node', path: '/tmp:/bin' });
+  assert.match(plist, /<key>Minute<\/key><integer>0<\/integer>/);
+  assert.match(plist, /a&amp;b/); assert.match(plist, /<key>KeepAlive<\/key><false\/>/);
+  assert.equal(nextStart23(new Date('2026-10-18T13:00Z')), '2026-10-18T14:00:00.000Z');
+  assert.equal(nextStart23(new Date('2026-10-18T14:00:00Z')), '2026-10-19T14:00:00.000Z');
+});
+test('開始前の定期起動はモデル・収集・D1に触れず、手動1回だけは検証できる', async t => {
+  const f = await setup(t); const result = await runPipeline({ ...f, once: false });
+  assert.equal(result.reason, 'NOT_ENABLED_YET'); assert.deepEqual(f.calls, []);
+});
+test('クラッシュした短期ロックは死んだPIDだけ回復し、生存中・不明のロックは保持する', async t => {
+  const f = await setup(t), path = join(f.cwd, 'test.lock');
+  await writeFile(path, JSON.stringify({ pid: 2147483647 }));
+  const lock = await acquireFileLock(path, 'BUSY');
+  await assert.rejects(acquireFileLock(path, 'BUSY'), /BUSY/); await lock.close();
+  await writeFile(path, 'malformed'); await assert.rejects(acquireFileLock(path, 'BUSY'), /BUSY/);
+});
+test('AbortSignalで実行中の子プロセスを終了できる', async () => {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 100);
+  const result = await runCommand({ executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'], timeoutMs: 5000, signal: controller.signal });
+  clearTimeout(timer); assert.equal(result.aborted, true); assert.ok(result.elapsedMs < 3000);
+});
+test('収集漏れを再開し、不完全バッチだけrepairする。完了バッチは再取得しない', async t => {
+  for (const mode of ['missing', 'incomplete', 'complete']) {
+    const f = await setup(t, 1), batchPath = join(f.cwd, '.app-data/discovery/batches', `${dueBatchDate(now)}.json`);
+    if (mode === 'missing') { await rm(batchPath); await rm(join(f.cwd, '.app-data/discovery/state.json')); }
+    if (mode === 'incomplete') { const batch = await readJSON(batchPath); batch.coverage.note_new.status = 'unavailable'; await atomicJSON(batchPath, batch); }
+    const args = [];
+    await runPipeline({ ...f, runner: async options => { if (options.args[0].endsWith('/collect-candidates.mjs')) args.push(options.args); return f.runner(options); } });
+    assert.equal(args.length, mode === 'complete' ? 0 : 1);
+    if (args.length) { assert.ok(args[0].includes(`--batch-date=${dueBatchDate(now)}`)); assert.equal(args[0].includes('--repair'), mode === 'incomplete'); }
+  }
+  assert.equal(collectionIncomplete({ coverage: {} }), true);
+});
+test('保存工程で中断した場合、次回は記録済みの評価JSONを使い再採点しない', async t => {
+  const f = await setup(t, 1);
+  const first = await runPipeline({ ...f, saver: async () => { throw Error('SAVE_FAILED'); } });
+  assert.equal(first.articles[0].failure.code, 'SAVE_FAILED');
+  assert.equal(Object.values((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).deferredSaves)[0].phase, 'save');
+  const second = await runPipeline(f); assert.equal(second.synced, 1); assert.equal(f.evaluated.length, 1);
+});
+test('有効リースがあれば管理処理の二重起動は何も処理せず終了する', async t => {
+  const f = await setup(t);
+  await runLease('acquire', { owner: f.config.workerOwner, exclusive: true, baseDir: join(f.cwd, '.app-data'), now });
+  const result = await runPipeline(f); assert.equal(result.reason, 'OTHER_RUN_ACTIVE'); assert.deepEqual(f.calls, []);
+});
+test('1記事の同期が2回失敗しても別の記事を続け、失敗分は次回の同期待ちに残す', async t => {
+  const f = await setup(t, 3); let failedId;
+  const runner = async options => {
+    if (options.args[0].endsWith('/sync-cloudflare.mjs')) {
+      const id = options.args[1].split('=')[1]; failedId ??= id;
+      if (id === failedId) return { code: 1, stdout: '', stderr: '', elapsedMs: 1 };
+    }
+    return f.runner(options);
+  };
+  const result = await runPipeline({ ...f, runner });
+  assert.equal(result.articles.length, 3); assert.equal(result.synced, 2);
+  assert.deepEqual(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync), [failedId]);
+});
+test('D1の実エラーは安全なコードに限定して記録し、DNSと内容不一致を区別する', () => {
+  for (const [stderr, expected] of [['Error: D1_COMMAND_FAILED:DNS', 'D1_DNS'], ['Error: D1_COMMAND_FAILED:AUTHENTICATION', 'AUTHENTICATION'],
+    ['Error: D1_READBACK_MISMATCH:private-id', 'D1_READBACK_MISMATCH'], ['an arbitrary long error with private data', 'SYNC_FAILED']])
+    assert.equal(commandFailure({ stderr }, 'SYNC'), expected);
+});
+test('評価を再試行した場合、失敗した呼び出しと成功した呼び出しの使用量を両方残す', async t => {
+  const f = await setup(t, 1); let calls = 0;
+  const result = await runPipeline({ ...f, evaluator: async options => {
+    calls++; if (calls === 1) throw Object.assign(Error('EVALUATION_FAILED'), { metrics: { usage: { input_tokens: 111 }, elapsedMs: 10 } });
+    return f.evaluator(options);
+  } });
+  assert.equal(result.synced, 1); assert.deepEqual(result.articles[0].evaluationAttempts.map(a => a.usage.input_tokens), [111, 1000]);
+});
+test('死んだPIDのロックを複数プロセスが同時回復しても取得者は1プロセスだけになる', async t => {
+  const f = await setup(t), path = join(f.cwd, 'recover.lock');
+  await writeFile(path, JSON.stringify({ pid: 2147483647 }));
+  const module = new URL('../src/operations/file-lock.mjs', import.meta.url).href;
+  const code = `import {acquireFileLock} from ${JSON.stringify(module)};
+    try { const lock=await acquireFileLock(process.argv[1],'BUSY'); console.log('acquired');
+      await new Promise(r=>setTimeout(r,1000)); await lock.close(); }
+    catch(error) { if(error.message!=='BUSY') throw error; console.log('busy'); }`;
+  const results = await Promise.all(Array.from({ length: 8 }, () => runCommand({ executable: process.execPath,
+    args: ['--input-type=module', '-e', code, path], timeoutMs: 5000 })));
+  assert.equal(results.filter(r => r.stdout.trim() === 'acquired').length, 1);
+  assert.ok(results.every(r => r.code === 0));
+});
+test('起動時に保存の再開が失敗しても評価JSONを保持し、別の記事を続ける', async t => {
+  const f = await setup(t, 3);
+  await runPipeline({ ...f, maxArticles: 1, saver: async () => { throw Error('SAVE_FAILED'); } });
+  const original = f.items[0].url;
+  const result = await runPipeline({ ...f, saver: async options => {
+    const input = await readJSON(options.evaluation.inputPath);
+    if (input.article.url === original) throw Error('REPORT_REVISION_IN_PROGRESS');
+    return f.saver(options);
+  } });
+  assert.equal(result.synced, 2); assert.equal(result.articles[0].resumedSave, true);
+  const deferred = Object.values((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).deferredSaves);
+  assert.equal(deferred.length, 1); assert.equal(deferred[0].url, original);
+});
+test('stage初回の強制終了で残った自分のロックを除き、2回目も実際に読取を試す', async t => {
+  const f = await setup(t, 1); let attempts = 0;
+  const result = await runPipeline({ ...f, runner: async options => {
+    if (options.args[0].endsWith('/stage-public-candidate.mjs')) {
+      attempts++; const [, site, url] = options.args, hash = createHash('sha256').update(`${site}\n${url}`).digest('hex');
+      const lock = join(f.cwd, '.codex-runtime/staging', `.${hash}.lock`);
+      if (attempts === 1) {
+        await mkdir(lock, { recursive: true }); await atomicJSON(join(lock, 'owner.json'), { pipelineRunId: options.env.ARTICLE_PIPELINE_RUN_ID });
+        return { code: null, stdout: '', stderr: '', timedOut: true, elapsedMs: 1 };
+      }
+      await assert.rejects(readFile(join(lock, 'owner.json')), { code: 'ENOENT' });
+    }
+    return f.runner(options);
+  } });
+  assert.equal(attempts, 2); assert.equal(result.synced, 1); assert.equal(result.articles[0].stageAttempts[0].code, 'STAGE_TIMEOUT');
+});
+test('保存中断の三ファイルを、JSON確定前は旧版へ戻し確定後は新版へ揃える。人の編集は上書きしない', async t => {
+  for (const mode of ['before_json', 'after_json', 'human_edit']) {
+    const f = await setup(t, 1); const run = await runPipeline(f), id = run.articles[0].id;
+    const base = join(f.cwd, '.app-data'), oldPath = join(base, 'reports', `${id}.json`), oldJSON = await readFile(oldPath, 'utf8');
+    const oldReport = JSON.parse(oldJSON), nextReport = { ...oldReport, summary: '回復テストの新版要約' }, nextJSON = JSON.stringify(nextReport, null, 2) + '\n';
+    const dir = join(base, 'report-revisions', id, randomUUID()); await mkdir(dir, { recursive: true });
+    const pairs = [['report.json', oldJSON, nextJSON], ['evaluation.md', renderEvaluationMarkdown(oldReport), renderEvaluationMarkdown(nextReport)],
+      ['writing-note.md', oldReport.writingReferenceMarkdown.trim() + '\n', nextReport.writingReferenceMarkdown.trim() + '\n']];
+    for (const [name, old, next] of pairs) { await writeFile(join(dir, name), old); await writeFile(join(dir, `next-${name}`), next); }
+    await atomicJSON(join(dir, 'revision.json'), { status: 'prepared', reportId: id, expectedSha256: createHash('sha256').update(oldJSON).digest('hex'),
+      sha256: createHash('sha256').update(nextJSON).digest('hex'), revisedAt: now.toISOString() });
+    await writeFile(join(base, 'evaluation-reports', `${id}.md`), mode === 'human_edit' ? '本人の追記' : renderEvaluationMarkdown(nextReport));
+    if (mode === 'after_json') await writeFile(oldPath, nextJSON);
+    await mkdir(join(base, 'report-revision-locks'), { recursive: true });
+    await writeFile(join(base, 'report-revision-locks', `${id}.lock`), JSON.stringify({ pid: 2147483647 }));
+    const result = await recoverReportRevisions(base);
+    assert.equal(result[0].status, mode === 'human_edit' ? 'recovery_required' : 'recovered');
+    assert.equal(await readFile(join(base, 'evaluation-reports', `${id}.md`), 'utf8'), mode === 'human_edit' ? '本人の追記'
+      : renderEvaluationMarkdown(mode === 'after_json' ? nextReport : oldReport));
+    if (mode !== 'human_edit') assert.equal((await readdir(join(base, 'report-revision-locks'))).length, 0);
+  }
+});
+test('各媒体に複数候補があっても、起動内の選択順をBrain→note→Tipsで交互に保つ', async t => {
+  const f = await setup(t, 6); const result = await runPipeline({ ...f, stopAfterSynced: 5 });
+  assert.equal(result.completedAndSynced, 5);
+  assert.deepEqual(result.articles.map(a => a.site), ['brain', 'note', 'tips', 'brain', 'note']);
+});
+test('完成要件を満たさない保存入力を恒久的に再送せず、次の起動で読取・評価からやり直す', async t => {
+  const f = await setup(t, 1);
+  const first = await runPipeline({ ...f, saver: async () => { throw Error('REVISION_MUST_COMPLETE_PUBLIC_READING'); } });
+  assert.equal(first.articles[0].failure.code, 'REVISION_MUST_COMPLETE_PUBLIC_READING');
+  assert.deepEqual((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).deferredSaves, {});
+  assert.deepEqual(await readdir(join(f.cwd, '.codex-runtime/incoming')), []);
+  const second = await runPipeline(f); assert.equal(second.synced, 1); assert.equal(f.evaluated.length, 2);
+});
+
+test('staging残留・D1・取得失敗も同じコードが3起動続いたら一度通知する',()=>{
+ for(const code of ['STAGING_CAPACITY','PIPELINE_STATE_INVALID','D1_REMOTE_COMMAND','COLLECT_FAILED']){
+  let state;const notices=[];for(let i=0;i<4;i++){const result=fatalTransition(state,code,now);state=result.streak;notices.push(result.notify)}
+  assert.deepEqual(notices,[false,false,true,false]);
+ }
+ assert.equal(fatalTransition(null,'PIPELINE_TIME_LIMIT').streak,null);
+});
+test('一部記事の同期失敗が続く場合も、成功記事があっても通知対象にする',async t=>{
+ const f=await setup(t,3);let failId;
+ const runner=async options=>{
+  if(options.args[0].endsWith('/sync-cloudflare.mjs')){const id=options.args[1];failId??=id;if(id===failId)return{code:1,stdout:'',stderr:'',elapsedMs:1};}
+  return f.runner(options);
+ };
+ const results=[];for(let i=0;i<3;i++)results.push(await runPipeline({...f,runner}));
+ assert.equal(results[0].synced,2);
+ const claimed=await notificationAction('claim',{cwd:f.cwd});const fatal=claimed.delivery.filter(row=>row.kind==='fatal');
+ assert.equal(fatal.length,1);assert.match(fatal[0].body,/SYNC_FAILEDが3起動連続/);
+});
+
+test('保存の再開時に古い評価JSONと判明した場合も破棄し、次回は新しく読取する',async t=>{
+ const f=await setup(t,1);
+ await runPipeline({...f,saver:async()=>{throw Error('SAVE_FAILED')}});
+ const state=await readJSON(join(f.cwd,'.codex-runtime/pipeline/state.json'));
+ const deferred=Object.values(state.deferredSaves)[0];
+ const second=await runPipeline({...f,saver:async()=>{throw Error('REPORT_REVISION_STALE')}});
+ assert.equal(second.articles[0].resumedSave,true);
+ assert.deepEqual((await readJSON(join(f.cwd,'.codex-runtime/pipeline/state.json'))).deferredSaves,{});
+ await assert.rejects(readFile(join(f.cwd,'.codex-runtime/incoming',deferred.evaluation.id+'.json')),/ENOENT/);
+ await runPipeline(f);assert.equal(f.evaluated.length,2);
+});
+
+test('読取・評価の技術的保留は1/2/4/8/16/24時間で再試行し、認証・利用枠・同期は次起動のまま',()=>{
+ let previous;const hours=[];
+ for(let i=0;i<7;i++){const next=technicalRetry(previous,{step:'STAGE',code:'HTTP_404',now});hours.push((Date.parse(next.retryAfter)-now)/3600000);previous={...next,status:'OPEN',evidence:'STAGE:HTTP_404'};}
+ assert.deepEqual(hours,[1,2,4,8,16,24,24]);
+ const entry={processingBlocker:previous};assert.equal(retryDue(entry,now),false);assert.equal(retryDue(entry,new Date(previous.retryAfter)),true);
+ assert.equal(retryDue({processingBlocker:{status:'OPEN',retryAfter:'invalid'}},now),true);
+ assert.equal(retryDue({processingBlocker:{...previous,status:'RESOLVED'}},now),true);
+ for(const [step,code] of [['EVALUATE','AUTHENTICATION'],['EVALUATE','USAGE_LIMIT'],['EVALUATE','MODEL_UNAVAILABLE'],['STAGE','STAGING_CAPACITY'],['SYNC','SYNC_FAILED'],['STAGE','RUN_LEASE_NOT_OWNED']])
+  assert.deepEqual(technicalRetry(previous,{step,code,now}),{});
+ assert.equal(technicalRetry(previous,{step:'EVALUATE',code:'PUBLIC_IMAGES_UNCONFIRMED',now}).failureCount,1);
+});
+test('先頭3件が保留でも、次起動は未試行の記事へ進み、保留記事を不要判断や完了にしない',async t=>{
+ const f=await setup(t,6);const blocked=new Set(f.items.slice(0,3).map(item=>item.url));
+ const runner=async options=>options.args[0].endsWith('/stage-public-candidate.mjs')&&blocked.has(options.args[2])
+  ?{code:1,stdout:'',stderr:JSON.stringify({code:'COPY_GUARD_SUSPECTED'}),elapsedMs:1}:f.runner(options);
+ const first=await runPipeline({...f,runner,maxArticles:3});assert.equal(first.synced,0);
+ const second=await runPipeline({...f,runner,maxArticles:3});assert.equal(second.synced,3);assert.equal(second.status,'checkpoint');
+ const queue=await readJSON(join(f.cwd,'.app-data/discovery/evaluation-queue.json'));
+ for(const entry of queue.items.filter(item=>blocked.has(item.url))){assert.equal(entry.status,'pending');assert.equal(entry.processingBlocker.failureCount,1);assert.equal(retryDue(entry,now),false);}
+});

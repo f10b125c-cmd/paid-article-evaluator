@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "model": "gpt-6-luna",
+  "codexBinary": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+  "maxArticles": 10,
+  "maxRunMs": 3000000,
+  "evaluationTimeoutMs": 600000,
+  "attemptsPerStep": 2,
+  "maxStagedArticles": 1,
+  "workerOwner": "pipeline-01a148d0-cb57-73c0-9c6a-dea89cfdab7f",
+  "heartbeatMs": 240000,
+  "notificationMode": "luna_thread",
+  "notificationThreadId": "01a148d0-cb57-73c0-9c6a-dea89cfdab7f"
+}

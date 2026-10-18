@@ -1,0 +1,63 @@
+- banner:
+  - paragraph: PAID ARTICLE REVIEW
+  - heading "記事評価" [level=1]
+  - paragraph: 公開無料部分の評価と、新着記事の処理状況。
+- main:
+  - strong: 評価 1件 / 全1092件
+  - text: サイト
+  - combobox "サイト":
+    - option "すべて" [selected]
+    - option "Brain"
+    - option "note"
+    - option "Tips"
+  - text: 判定
+  - combobox "判定":
+    - option "すべて" [selected]
+    - option "購入推奨"
+    - option "保留"
+    - option "見送り"
+  - text: 並び順
+  - combobox "並び順":
+    - option "取得順" [selected]
+    - option "総合点 高い順"
+    - option "総合点 低い順"
+    - option "価格 安い順"
+    - option "価格 高い順"
+  - text: 検索
+  - searchbox "検索" [active]: 会社にAIを入れる前に、経営者がやる7つの工程
+  - checkbox "お気に入りのみ"
+  - text: お気に入りのみ
+  - status
+  - paragraph:
+    - text: 総合点＝記事品質とあなたへの適合の平均（100点満点）。
+    - generic: 50点以下
+    - generic: 51〜79点
+    - generic: 80点以上
+    - text: でカードを色分け。販売設計と購入判定は別に確認します。
+  - heading "評価済みの記事" [level=2]
+  - generic: 日付ごとに開閉（並び替えは日付内）
+  - status
+  - generic "2026年10月18日（日） 1件 80点以上 0件 51〜79点 0件":
+    - strong: 2026年10月18日（日）
+    - generic: 1件
+    - generic: 80点以上 0件
+    - generic: 51〜79点 0件
+  - article:
+    - generic: Tips · AIテクノロジー
+    - strong: 44/100点
+    - button "お気に入りに追加": ☆
+    - button "会社にAIを入れる前に、経営者がやる7つの工程｜現状診断から全社展開・統制まで、90日の導入計画書（規程の骨子・診断シート付き） | Tips 記事品質 72.5 適合 14.71 販売設計 80 無料部分は、導入前の5問と回答数による着手工程の分岐を示し、会社のAI導入を7工程で進めると説明しています。販売者は自社… 取得時 ¥4,980 最終取得 10/18 06:12 見送り":
+      - heading "会社にAIを入れる前に、経営者がやる7つの工程｜現状診断から全社展開・統制まで、90日の導入計画書（規程の骨子・診断シート付き） | Tips" [level=2]
+      - generic: 記事品質
+      - strong: "72.5"
+      - generic: 適合
+      - strong: "14.71"
+      - generic: 販売設計
+      - strong: "80"
+      - paragraph: 無料部分は、導入前の5問と回答数による着手工程の分岐を示し、会社のAI導入を7工程で進めると説明しています。販売者は自社…
+      - generic: 取得時 ¥4,980
+      - time: 最終取得 10/18 06:12
+      - generic: 見送り
+  - generic "新着・評価待ちの記事 評価完了 48/150件 · 未完了 102件 · 対象外 0件 · 1件表示":
+    - strong: 新着・評価待ちの記事
+    - generic: 評価完了 48/150件 · 未完了 102件 · 対象外 0件 · 1件表示

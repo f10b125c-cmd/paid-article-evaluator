@@ -14,6 +14,7 @@
     "queue:pull-review-decisions": "node scripts/pull-review-decisions.mjs",
     "report:morning": "node scripts/report-morning-status.mjs",
     "read:public": "node scripts/read-public-candidate.mjs",
+    "stage:public": "node scripts/stage-public-candidate.mjs",
     "test:acquisition": "node --test tests/acquisition.test.mjs",
     "test:evaluation": "node --test tests/evaluation.test.mjs",
     "test:writing": "node --test tests/writing.test.mjs",
@@ -30,7 +31,11 @@
     "trial:gemini": "node --env-file-if-exists=.env.local scripts/gemini-trial.mjs",
     "night:status": "node scripts/nightly-status.mjs",
     "night:control": "node scripts/night-control.mjs",
-    "reading:progress": "node scripts/reading-progress.mjs"
+    "reading:progress": "node scripts/reading-progress.mjs",
+    "evaluate:staged": "node scripts/evaluate-staged.mjs",
+    "pipeline:run": "node scripts/pipeline-run.mjs",
+    "pipeline:notifications": "node scripts/pipeline-notifications.mjs",
+    "pipeline:launchd": "node scripts/install-pipeline-launchd.mjs"
   },
   "devDependencies": {
     "playwright": "1.62.1",

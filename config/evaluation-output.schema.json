@@ -1,0 +1,586 @@
+{
+  "type": "object",
+  "properties": {
+    "formatVersion": {
+      "type": "string",
+      "enum": [
+        "codex-report-3"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+    },
+    "article": {
+      "type": "object",
+      "properties": {
+        "site": {
+          "type": "string",
+          "enum": [
+            "brain",
+            "note",
+            "tips"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string"
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "site",
+        "title",
+        "url",
+        "author"
+      ],
+      "additionalProperties": false
+    },
+    "evaluatedAt": {
+      "type": "string"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "scopeStatus": {
+          "type": "string",
+          "enum": [
+            "verified_public",
+            "partial"
+          ]
+        },
+        "offerType": {
+          "type": "string",
+          "enum": [
+            "single_article"
+          ]
+        },
+        "priceJPY": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "JPY",
+            null
+          ]
+        },
+        "priceObservedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unreadImageCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mediaImpact": {
+          "type": "string",
+          "enum": [
+            "none",
+            "unknown",
+            "non_material",
+            "material"
+          ]
+        }
+      },
+      "required": [
+        "scopeStatus",
+        "offerType",
+        "priceJPY",
+        "currency",
+        "priceObservedAt",
+        "unreadImageCount",
+        "mediaImpact"
+      ],
+      "additionalProperties": false
+    },
+    "axes": {
+      "type": "object",
+      "properties": {
+        "Q": {
+          "type": "object",
+          "properties": {
+            "Q1": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "Q2": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "Q3": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "Q4": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "Q5": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "Q1",
+            "Q2",
+            "Q3",
+            "Q4",
+            "Q5"
+          ],
+          "additionalProperties": false
+        },
+        "F": {
+          "type": "object",
+          "properties": {
+            "F1": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "F2": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "F3": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "F4": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "F5": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "F1",
+            "F2",
+            "F3",
+            "F4",
+            "F5"
+          ],
+          "additionalProperties": false
+        },
+        "M": {
+          "type": "object",
+          "properties": {
+            "M1": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "M2": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "M3": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "M4": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "M5": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "M6": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "M1",
+            "M2",
+            "M3",
+            "M4",
+            "M5",
+            "M6"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "Q",
+        "F",
+        "M"
+      ],
+      "additionalProperties": false
+    },
+    "paidOfferChecks": {
+      "type": "object",
+      "properties": {
+        "PO1": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "PO2": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "PO1",
+        "PO2"
+      ],
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1600
+    },
+    "reportMarkdown": {
+      "type": "string",
+      "minLength": 500,
+      "maxLength": 80000
+    },
+    "writingReferenceMarkdown": {
+      "type": "string",
+      "minLength": 300,
+      "maxLength": 80000
+    },
+    "evaluationOrigin": {
+      "type": "string",
+      "enum": [
+        "codex"
+      ]
+    },
+    "purchasedContentRead": {
+      "type": "boolean",
+      "enum": [
+        false
+      ]
+    }
+  },
+  "required": [
+    "formatVersion",
+    "id",
+    "article",
+    "evaluatedAt",
+    "source",
+    "axes",
+    "paidOfferChecks",
+    "summary",
+    "reportMarkdown",
+    "writingReferenceMarkdown",
+    "evaluationOrigin",
+    "purchasedContentRead"
+  ],
+  "additionalProperties": false
+}

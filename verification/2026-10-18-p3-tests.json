@@ -1,0 +1,11 @@
+{
+  "checkedAt": "2026-10-18",
+  "nodeVersion": "v24.19.0",
+  "isolation": "/private/tmp/article-pipeline-trial-iSqRlh/project",
+  "tests": 268,
+  "pass": 268,
+  "fail": 0,
+  "skip": 0,
+  "logSha256": "5cb108deeb590c827c8eb19b9ff6ba6e3cbe7eae923e6eac80b88abb09e8d29c",
+  "originalTrackedTestsChanged": false
+}

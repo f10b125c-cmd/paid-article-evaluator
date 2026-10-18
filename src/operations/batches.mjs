@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, writeFile, rename, open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { assertPipelineLease } from './lease-guard.mjs';
 
 export const tokyoDay = value => new Date(new Date(value).getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 export function dueBatchDate(now = new Date()) {
@@ -11,6 +12,7 @@ export function validBatchDate(date) {
     && Number.isFinite(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
 }
 export async function atomicJSON(path, value) {
+  await assertPipelineLease();
   const temp = `${path}.${randomUUID()}.tmp`;
   await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   await rename(temp, path);
@@ -32,6 +34,7 @@ export async function listBatches(baseDir = resolve('.app-data')) {
 }
 export async function saveBatch(snapshot, { date = dueBatchDate(snapshot.observedAt), repair = false,
   baseDir = resolve('.app-data') } = {}) {
+  await assertPipelineLease();
   if (!validBatchDate(date) || !Number.isFinite(Date.parse(snapshot?.observedAt))) throw new Error('INVALID_BATCH');
   const directory = join(baseDir, 'discovery/batches');
   await mkdir(directory, { recursive: true, mode: 0o700 });

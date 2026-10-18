@@ -2,8 +2,10 @@ import { mkdir, open, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicJSON, readJSON, tokyoDay } from './batches.mjs';
+import { leaseDurationMs } from './lease-guard.mjs';
+import { acquireFileLock } from './file-lock.mjs';
 
-export const leaseDurationMs = 15 * 60_000;
+export { leaseDurationMs } from './lease-guard.mjs';
 // 一本の専用チャットの再開は、別ワーカーの起動ではない。
 export const nightWorkerOwner = 'night-01a103a3-e07d-7372-81a1-5cf2c58e33bb';
 const validOwner = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{8,100}$/.test(value);
@@ -13,16 +15,13 @@ async function updateControl(baseDir, action) {
   const dir = join(baseDir, 'operations');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const guardPath = join(dir, 'control-update.lock');
-  let guard;
-  try { guard = await open(guardPath, 'wx', 0o600); }
-  catch (error) { if (error.code === 'EEXIST') throw new Error('CONTROL_UPDATE_BUSY'); throw error; }
+  const guard = await acquireFileLock(guardPath, 'CONTROL_UPDATE_BUSY');
   try {
-    await guard.writeFile(JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
     return await action(dir);
-  } finally { await guard.close(); await unlink(guardPath); }
+  } finally { await guard.close(); }
 }
 
-export async function runLease(action, { owner, now = new Date(), baseDir = resolve('.app-data') } = {}) {
+export async function runLease(action, { owner, now = new Date(), baseDir = resolve('.app-data'), exclusive = false, leaseId = null } = {}) {
   if (!['acquire', 'heartbeat', 'release', 'status'].includes(action) || (action !== 'status' && !validOwner(owner))) throw new Error('INVALID_RUN_LEASE_INPUT');
   const instant = new Date(now).getTime();
   if (!Number.isFinite(instant)) throw new Error('INVALID_RUN_LEASE_TIME');
@@ -33,18 +32,17 @@ export async function runLease(action, { owner, now = new Date(), baseDir = reso
     if (saved && (!validOwner(saved.owner) || !Number.isFinite(Date.parse(saved.heartbeatAt)))) throw new Error('RUN_LEASE_CORRUPT');
     if (action === 'status') return { lease: saved, expired };
     if (action === 'acquire') {
-      if (saved && saved.owner !== owner) {
-        if (!expired) return { acquired: false, reason: 'OTHER_RUN_ACTIVE', lease: saved };
-      }
+      if (saved && !expired && (saved.owner !== owner || exclusive || saved.leaseId))
+        return { acquired: false, reason: 'OTHER_RUN_ACTIVE', lease: saved };
       // リースの期限切れ自体を復旧条件にする。取得・更新は同じ短期ロックで排他する。
       // 専用チャットは一本で運用し、旧所有者が再開してもheartbeatで所有権を再検査する。
       const recoveredFrom = saved && expired ? { owner: saved.owner, heartbeatAt: saved.heartbeatAt } : null;
       const next = { owner, acquiredAt: saved?.owner === owner && !expired ? saved.acquiredAt : stamp, heartbeatAt: stamp,
-        ...(recoveredFrom ? { recoveredFrom } : {}) };
+        ...(recoveredFrom ? { recoveredFrom } : {}), ...(exclusive ? { leaseId: randomUUID() } : {}) };
       await atomicJSON(path, next);
       return { acquired: true, recovered: Boolean(recoveredFrom), lease: next };
     }
-    if (saved?.owner !== owner) throw new Error('RUN_LEASE_NOT_OWNED');
+    if (saved?.owner !== owner || saved?.leaseId && saved.leaseId !== leaseId) throw new Error('RUN_LEASE_NOT_OWNED');
     if (action === 'heartbeat') {
       if (expired) throw new Error('RUN_LEASE_EXPIRED_REACQUIRE_REQUIRED');
       await atomicJSON(path, { ...saved, heartbeatAt: stamp });

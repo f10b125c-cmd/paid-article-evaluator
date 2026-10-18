@@ -9,6 +9,9 @@ export function readPublicDom({ site, boundary }) {
     return rect.width > 0 && rect.height > 0 && style.visibility === 'visible'
       && style.display !== 'none' && Number(style.opacity) > 0;
   };
+  if (site === 'note' && [...document.querySelectorAll('h1,h2,h3,p')].some(element => visible(element)
+    && element.innerText.trim() === '申し訳ありません、ただ今障害が発生しております。'))
+    return fail('SITE_TEMPORARILY_UNAVAILABLE');
   const allVisible = (root, selector) => [...root.querySelectorAll(selector)].filter(visible);
   const only = elements => elements.length === 1 ? elements[0] : null;
   let root, stop, priceZone, priceSelector, boundarySelector, bodySelector;
@@ -99,7 +102,7 @@ export function readPublicDom({ site, boundary }) {
     }
     return null;
   };
-  const blocks = [], images = [];
+  const blocks = [], images = [], visualScopeUnits = [];
   const omittedReasons = {};
   let omittedUnits = 0;
   for (const unit of units) {
@@ -119,6 +122,10 @@ export function readPublicDom({ site, boundary }) {
       if (problem) break;
     }
     if (problem) {
+      if (site === 'brain' && problem === 'fade_overlap') {
+        if (selectionBlocked(unit)) return fail('COPY_GUARD_SUSPECTED');
+        visualScopeUnits.push([...root.children].indexOf(unit));
+      }
       omittedUnits++;
       omittedReasons[problem] = (omittedReasons[problem] ?? 0) + 1;
       continue;
@@ -151,7 +158,7 @@ export function readPublicDom({ site, boundary }) {
     blocks, priceLabels, imageCount: images.length,
     publicImageIndices: images.map(img => img.elementIndex),
     unloadedImageCount: images.filter(img => !img.loaded).length,
-    omittedUnits, omittedReasons, coverage: omittedUnits ? 'partial_visible_text' : 'scoped_visible_text',
+    omittedUnits, omittedReasons, visualScopeUnits, coverage: omittedUnits ? 'partial_visible_text' : 'scoped_visible_text',
     evidence: { boundary: boundarySelector, body: bodySelector, price: priceSelector },
   };
 }

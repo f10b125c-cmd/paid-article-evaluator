@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { canonicalArticleUrl } from '../src/discovery/model.mjs';
 import { applyReviewDecision } from '../src/discovery/evaluation-queue.mjs';
+import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
 
 export function parseWranglerReviewRows(output) {
   const result = JSON.parse(output.trim());
@@ -28,7 +29,12 @@ const childOutput = await new Promise((done, reject) => {
   child.stdout.on('data', chunk => { stdout += chunk; });
   child.stderr.on('data', chunk => { stderr += chunk; });
   child.on('error', reject);
-  child.on('close', code => code === 0 ? done(stdout) : reject(new Error(`D1_REVIEW_PULL_FAILED: ${stderr.slice(-1000)}`)));
+  child.on('close', code => {
+    if (code === 0) return done(stdout);
+    const reason = /authentication|unauthorized|10000|401|403|token.*expired/i.test(stderr) ? 'AUTHENTICATION'
+      : /ENOTFOUND|getaddrinfo|DNS/i.test(stderr) ? 'DNS' : /EPERM|EACCES/i.test(stderr) ? 'PERMISSION' : 'REMOTE_COMMAND';
+    reject(new Error(`D1_COMMAND_FAILED:${reason}`));
+  });
 });
 const decisions = parseWranglerReviewRows(childOutput);
 const runAt = new Date().toISOString();
@@ -46,6 +52,7 @@ if (applied) {
   const directory = resolve('.app-data/discovery');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = `${queuePath}.tmp-${process.pid}`;
+  await assertPipelineLease();
   await writeFile(temporary, `${JSON.stringify(queue, null, 2)}\n`, { mode: 0o600 });
   await rename(temporary, queuePath);
 }

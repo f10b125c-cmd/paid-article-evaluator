@@ -1,0 +1,63 @@
+- banner:
+  - paragraph: PAID ARTICLE REVIEW
+  - heading "記事評価" [level=1]
+  - paragraph: 公開無料部分の評価と、新着記事の処理状況。
+- main:
+  - strong: 評価 1件 / 全1092件
+  - text: サイト
+  - combobox "サイト":
+    - option "すべて" [selected]
+    - option "Brain"
+    - option "note"
+    - option "Tips"
+  - text: 判定
+  - combobox "判定":
+    - option "すべて" [selected]
+    - option "購入推奨"
+    - option "保留"
+    - option "見送り"
+  - text: 並び順
+  - combobox "並び順":
+    - option "取得順" [selected]
+    - option "総合点 高い順"
+    - option "総合点 低い順"
+    - option "価格 安い順"
+    - option "価格 高い順"
+  - text: 検索
+  - searchbox "検索" [active]: 専業FX 週間で500pips
+  - checkbox "お気に入りのみ"
+  - text: お気に入りのみ
+  - status
+  - paragraph:
+    - text: 総合点＝記事品質とあなたへの適合の平均（100点満点）。
+    - generic: 50点以下
+    - generic: 51〜79点
+    - generic: 80点以上
+    - text: でカードを色分け。販売設計と購入判定は別に確認します。
+  - heading "評価済みの記事" [level=2]
+  - generic: 日付ごとに開閉（並び替えは日付内）
+  - status
+  - generic "2026年10月18日（日） 1件 80点以上 0件 51〜79点 0件":
+    - strong: 2026年10月18日（日）
+    - generic: 1件
+    - generic: 80点以上 0件
+    - generic: 51〜79点 0件
+  - article:
+    - generic: note · SNS運用
+    - strong: 34/100点
+    - button "お気に入りに追加": ☆
+    - button "専業FX 週間で500pips 1日あたり50～100pips前後 スキャルピン&デイトレードのサインツール兼シグナルツール｜Rengoku 記事品質 61.25 適合 7.35 販売設計 58.75 無料部分は、MT4/MT5の短期足で矢印サインやインジケーターを用い、数pipsの取引を重ねる手法と説明しています。週間… 取得時価格 未取得 最終取得 10/18 11:14 保留":
+      - heading "専業FX 週間で500pips 1日あたり50～100pips前後 スキャルピン&デイトレードのサインツール兼シグナルツール｜Rengoku" [level=2]
+      - generic: 記事品質
+      - strong: "61.25"
+      - generic: 適合
+      - strong: "7.35"
+      - generic: 販売設計
+      - strong: "58.75"
+      - paragraph: 無料部分は、MT4/MT5の短期足で矢印サインやインジケーターを用い、数pipsの取引を重ねる手法と説明しています。週間…
+      - generic: 取得時価格 未取得
+      - time: 最終取得 10/18 11:14
+      - generic: 保留
+  - generic "新着・評価待ちの記事 評価完了 48/150件 · 未完了 102件 · 対象外 0件 · 1件表示":
+    - strong: 新着・評価待ちの記事
+    - generic: 評価完了 48/150件 · 未完了 102件 · 対象外 0件 · 1件表示

@@ -1,0 +1,381 @@
+import { mkdir, readFile, readdir, rm, realpath, writeFile } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { runLease } from '../operations/control.mjs';
+import { assertPipelineLease } from '../operations/lease-guard.mjs';
+import { atomicJSON, readJSON, readBatch, listBatches, dueBatchDate, tokyoDay } from '../operations/batches.mjs';
+import { executionStatus } from '../operations/execution.mjs';
+import { listReports, loadReportStates, recoverReportRevisions } from '../reports/report-store.mjs';
+import { refreshEvaluationQueue, nextPending } from '../discovery/evaluation-queue.mjs';
+import { evaluationCompletion } from '../reports/completion.mjs';
+import { buildMorningStatus, formatMorningStatus } from '../../scripts/report-morning-status.mjs';
+import { evaluateStaged, saveEvaluated, loadPipelineConfig, pipelineError } from './evaluate.mjs';
+import { unverifiedIds } from './sync.mjs';
+import { enqueueNotification } from './notifications.mjs';
+import { runCommand } from './command.mjs';
+
+const uuid = /^[a-f0-9-]{36}$/;
+const articleHash = (site, url) => createHash('sha256').update(`${site}\n${url}`).digest('hex');
+const fatalCodes = new Set(['USAGE_LIMIT', 'AUTHENTICATION', 'MODEL_UNAVAILABLE']);
+const staleSaveInputs = new Set(['REVISION_MUST_COMPLETE_PUBLIC_READING', 'REPORT_REVISION_STALE']);
+export const collectionIncomplete = batch => !batch || ['brain', 'note', 'tips'].some(site => ['new', 'popular']
+  .some(kind => !['target_reached', 'disabled'].includes(batch.coverage?.[`${site}_${kind}`]?.status)));
+export function safeFailure(error) {
+  const text = String(error.code ?? error.message ?? error);
+  if (/USAGE_LIMIT|usage.limit|quota|rate.limit|429/i.test(text)) return 'USAGE_LIMIT';
+  if (/AUTHENTICATION|unauthorized|not logged in|401|token.*expired/i.test(text)) return 'AUTHENTICATION';
+  return /^[A-Z][A-Z0-9_]{2,100}$/.test(text) ? text : 'PIPELINE_STEP_FAILED';
+}
+export function commandFailure(result, step) {
+  let error; try { error = JSON.parse(result.stderr.trim().split('\n').at(-1)); } catch { /* legacy CLI uses error stacks */ }
+  const structured = error?.reason?.code ?? error?.code;
+  if (typeof structured === 'string' && /^[A-Z][A-Z0-9_]{2,100}$/.test(structured)) return safeFailure({ code: structured });
+  const d1 = result.stderr.match(/D1_COMMAND_FAILED:(AUTHENTICATION|DNS|PERMISSION|TIMEOUT|INVALID_RESPONSE|REMOTE_COMMAND)/)?.[1];
+  if (d1) return d1 === 'AUTHENTICATION' ? d1 : `D1_${d1}`;
+  const known = result.stderr.match(/\b(D1_READBACK_MISMATCH|D1_READBACK_MISSING|D1_DISCOVERY_READBACK_MISMATCH|D1_SYNC_ALREADY_RUNNING|REPORT_REVISION_IN_PROGRESS|RUN_LEASE_NOT_OWNED|RUN_LEASE_EXPIRED_REACQUIRE_REQUIRED)\b/)?.[1];
+  if (known) return known;
+  if (/authentication|unauthorized|401|token.*expired/i.test(result.stderr)) return 'AUTHENTICATION';
+  if (/ENOTFOUND|getaddrinfo|DNS_RESOLUTION_FAILED/i.test(result.stderr)) return `${step}_DNS`;
+  return result.timedOut ? `${step}_TIMEOUT` : result.outputLimit ? `${step}_OUTPUT_LIMIT` : `${step}_FAILED`;
+}
+export function fatalTransition(previous, code, now = new Date()) {
+  if (!/^[A-Z][A-Z0-9_]{2,100}$/.test(code ?? '') || code === 'PIPELINE_TIME_LIMIT')
+    return { streak: null, notify: false };
+  const streak = previous?.code === code ? { ...previous, count: previous.count + 1 }
+    : { code, count: 1, firstAt: now.toISOString(), key: randomUUID(), notified: false };
+  const notify = streak.count >= 3 && !streak.notified;
+  return { streak: { ...streak, notified: streak.notified || notify }, notify };
+}
+// Technical holds remain pending. Delay repeated reading/evaluation failures so
+// they cannot consume every hourly article slot ahead of untouched candidates.
+export function retryDue(entry, now = new Date()) {
+  const date = Date.parse(entry?.processingBlocker?.retryAfter);
+  return entry?.processingBlocker?.status !== 'OPEN' || !Number.isFinite(date) || now.getTime() >= date;
+}
+export function technicalRetry(previous, { step, code, now = new Date() }) {
+  if (!['STAGE', 'EVALUATE'].includes(step) || fatalCodes.has(code)
+    || /RUN_LEASE|PIPELINE_TIME_LIMIT|STAGING_CAPACITY/.test(code)) return {};
+  const evidence = `${step}:${code}`;
+  const previousCount = previous?.status === 'OPEN' && previous.evidence === evidence ? previous.failureCount : 0;
+  const failureCount = Number.isSafeInteger(previousCount) && previousCount > 0 ? Math.min(previousCount + 1, 1000) : 1;
+  const delayMs = Math.min(24, 2 ** Math.min(failureCount - 1, 5)) * 3600_000;
+  return { failureCount, retryAfter: new Date(now.getTime() + delayMs).toISOString() };
+}
+export async function retryStep(action, { attempts = 2, check = async () => {} } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    await check();
+    try { return await action(attempt); }
+    catch (error) {
+      const code = safeFailure(error);
+      if (fatalCodes.has(code) || /RUN_LEASE|PIPELINE_TIME_LIMIT/.test(code) || attempt >= attempts)
+        throw Object.assign(pipelineError(code), { attempts: attempt });
+    }
+  }
+}
+
+// Remove only data explicitly tagged by a run recorded in this manager's journal.
+// Manual stages and unfamiliar directories are left for their owner to inspect.
+export async function cleanOwnedStages(cwd, runIds) {
+  const root = join(cwd, '.codex-runtime/staging'), owned = new Set(runIds.filter(id => uuid.test(id)));
+  let names; try { names = await readdir(root); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  for (const name of names) {
+    if (!/^(?:[a-f0-9]{64}|\.[a-f0-9]{64}(?:\.lock|-[a-zA-Z0-9_-]+))$/.test(name)) continue;
+    const path = join(root, name);
+    for (const file of ['article.json', 'failure.json', '.pipeline-owner.json', 'owner.json']) {
+      const marker = await readJSON(join(path, file)).catch(() => null);
+      if (owned.has(marker?.pipelineRunId)) { await rm(path, { recursive: true, force: true }); break; }
+    }
+  }
+}
+async function assertStageCapacity(cwd) {
+  const root = join(cwd, '.codex-runtime/staging');
+  const names = await readdir(root).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  for (const name of names) {
+    if (await readJSON(join(root, name, 'article.json')).catch(() => null)) throw pipelineError('STAGING_CAPACITY');
+    if (name.endsWith('.lock')) throw pipelineError('STAGING_CAPACITY');
+  }
+}
+async function refreshedQueue(cwd, now) {
+  const base = join(cwd, '.app-data'), path = join(base, 'discovery/evaluation-queue.json');
+  const previous = await readJSON(path, { items: [] }), discovery = await readJSON(join(base, 'discovery/state.json'));
+  const reports = await listReports(base);
+  return refreshEvaluationQueue(previous, discovery?.latest, reports, now.toISOString(), {
+    reportStates: await loadReportStates(reports, base), batches: await listBatches(base),
+  });
+}
+
+export async function prepareMorning({ cwd, now = new Date(), persist = atomicJSON }) {
+  const localHour = new Date(now.getTime() + 9 * 3600_000).getUTCHours();
+  if (localHour < 6) return { status: 'before_06' };
+  const day = tokyoDay(now), directory = join(cwd, '.codex-runtime/pipeline/morning');
+  const receipt = join(directory, `${day}.json`);
+  if (await readJSON(receipt)) return { status: 'already_prepared' };
+  const base = join(cwd, '.app-data'), date = new Date(now.getTime() - 24 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 10);
+  const batch = await readBatch(date, base);
+  const queue = await readJSON(join(base, 'discovery/evaluation-queue.json'), { items: [] });
+  const states = await loadReportStates(await listReports(base), base);
+  const snapshot = batch ?? { observedAt: null, sources: [], new: {}, popular: {}, coverage: {} };
+  const status = buildMorningStatus({ discovery: snapshot, queue, reportStates: states, now });
+  const complete = [...new Set(queue.items.filter(e => states.has(e.reportId)
+    && evaluationCompletion(states.get(e.reportId).report, states.get(e.reportId)).complete).map(e => e.reportId))];
+  const manifest = await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {});
+  const unverified = await unverifiedIds(complete, manifest, cwd);
+  const body = `記事評価 ${day} 朝の報告\n対象バッチ：${date}${batch ? '' : '（未取得）'}\n\n${formatMorningStatus(status)}\n`
+    + `保存済み完成評価（キュー全体）：${complete.length}件／D1内容照合済み：${complete.length - unverified.length}件／未照合：${unverified.length}件\n`
+    + '上限到達による終了は中断点です。未評価・未同期は毎時の起動で継続します。';
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, `${day}.md`), body + '\n', { mode: 0o600 });
+  await enqueueNotification({ cwd, now, id: `morning-${day}`, kind: 'morning', body });
+  await persist(receipt, { day, batchDate: date, preparedAt: now.toISOString(), notificationId: `morning-${day}` });
+  return { status: 'prepared', day };
+}
+
+export async function runPipeline({ cwd = process.cwd(), once = false, maxArticles, stopAfterSynced,
+  config, runner = runCommand, evaluator = evaluateStaged, saver = saveEvaluated, clock = () => new Date() } = {}) {
+  cwd = await realpath(cwd); config ??= await loadPipelineConfig(cwd);
+  maxArticles ??= config.maxArticles;
+  if (!Number.isInteger(maxArticles) || maxArticles < 1 || maxArticles > config.maxArticles
+    || stopAfterSynced !== undefined && (!Number.isInteger(stopAfterSynced) || stopAfterSynced < 1 || stopAfterSynced > maxArticles))
+    throw pipelineError('INVALID_RUN_LIMITS');
+  const runtime = join(cwd, '.codex-runtime/pipeline'), base = join(cwd, '.app-data');
+  const schedule = await readJSON(join(runtime, 'schedule.json'));
+  if (!once && (!schedule?.enabledFrom || !Number.isFinite(Date.parse(schedule.enabledFrom))
+    || clock().getTime() < Date.parse(schedule.enabledFrom))) return { status: 'skipped', reason: 'NOT_ENABLED_YET' };
+  const acquired = await runLease('acquire', { owner: config.workerOwner, exclusive: true, baseDir: base, now: clock() });
+  if (!acquired.acquired) return { status: 'skipped', reason: 'OTHER_RUN_ACTIVE' };
+  const runId = randomUUID(), startedAt = clock(), deadline = startedAt.getTime() + config.maxRunMs;
+  const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+    ARTICLE_CAPTURE_PUBLIC_SCOPE: '1',
+    ARTICLE_PIPELINE_RUN_ID: runId, ARTICLE_PIPELINE_LEASE: JSON.stringify({ owner: config.workerOwner, leaseId: acquired.lease.leaseId }) };
+  const controller = new AbortController();
+  let heartbeatFailure, heartbeatWork = Promise.resolve();
+  const checkLease = () => assertPipelineLease({ cwd, env, now: clock().getTime() });
+  const check = async () => {
+    if (heartbeatFailure) throw heartbeatFailure;
+    await checkLease();
+    if (clock().getTime() >= deadline || controller.signal.aborted) throw pipelineError('PIPELINE_TIME_LIMIT');
+  };
+  const heartbeat = () => heartbeatWork = heartbeatWork.then(async () => {
+    try { await runLease('heartbeat', { owner: config.workerOwner, leaseId: acquired.lease.leaseId, baseDir: base, now: clock() }); }
+    catch (error) { heartbeatFailure = error; controller.abort(); }
+  });
+  const interval = setInterval(heartbeat, config.heartbeatMs);
+  const timer = setTimeout(() => controller.abort(), config.maxRunMs);
+  const persist = async (path, value) => { await checkLease(); await atomicJSON(path, value); };
+  const statePath = join(runtime, 'state.json');
+  let state, queue, exitCode = null;
+  const run = { version: 1, runId, startedAt: startedAt.toISOString(), model: config.model, articles: [], steps: [], status: 'running' };
+  const selected = new Set();
+  const log = async () => { await persist(join(runtime, 'runs', `${runId}.json`), run); await persist(join(runtime, 'latest-run.json'), run); };
+  const saveState = () => persist(statePath, state);
+  const supervised = async options => {
+    await check();
+    const result = await runner({ ...options, cwd, env, signal: controller.signal,
+      timeoutMs: Math.max(1, Math.min(options.timeoutMs ?? 600_000, deadline - clock().getTime())) });
+    if (heartbeatFailure) throw heartbeatFailure;
+    if (controller.signal.aborted || result.aborted) throw pipelineError('PIPELINE_TIME_LIMIT');
+    return result;
+  };
+  const command = async (step, script, args = [], timeoutMs = 600_000) => {
+    const result = await supervised({ executable: process.execPath, args: [join(cwd, 'scripts', script), ...args], timeoutMs });
+    run.steps.push({ step, elapsedMs: result.elapsedMs, exitCode: result.code });
+    if (result.code !== 0 || result.timedOut || result.outputLimit) {
+      // Structured command errors and error streams only; never article/model text.
+      throw pipelineError(commandFailure(result, step));
+    }
+    return result;
+  };
+  const sync = async ids => retryStep(async () => {
+    await command('SYNC', 'sync-cloudflare.mjs', ids.map(id => `--force-report=${id}`));
+    const result = await command('VERIFY', 'verify-pipeline-sync.mjs', ids.map(id => `--id=${id}`));
+    let verified; try { verified = JSON.parse(result.stdout.trim().split('\n').at(-1)); } catch { throw pipelineError('SYNC_INVALID_RESPONSE'); }
+    if (verified.status !== 'verified' || verified.count !== ids.length || ids.some(id => !/^[a-f0-9]{64}$/.test(verified.fingerprints?.[id] ?? '')))
+      throw pipelineError('SYNC_CONTENT_UNCONFIRMED');
+    return verified;
+  }, { check });
+  const checkpoint = reason => executionStatus('checkpoint', { baseDir: base, now: clock(), reason });
+  try {
+    await mkdir(join(runtime, 'runs'), { recursive: true, mode: 0o700 });
+    state = await readJSON(statePath, { version: 1, pendingSync: {}, ownedRuns: [], active: null, fatal: null });
+    if (state.version !== 1 || !state.pendingSync || !Array.isArray(state.ownedRuns)) throw pipelineError('PIPELINE_STATE_INVALID');
+    state.deferredSaves ??= {};
+    run.revisionRecovery = await recoverReportRevisions(base, { check: checkLease });
+    await prepareMorning({ cwd, now: clock(), persist });
+    // A previously evaluated input can be saved again safely. A completed save
+    // is detected from actual artifacts, including a crash before its receipt.
+    if (!state.active) {
+      const deferred = Object.entries(state.deferredSaves)[0];
+      if (deferred) { state.active = deferred[1]; delete state.deferredSaves[deferred[0]]; }
+    }
+    if (state.active) {
+      const active = state.active;
+      if (!['brain', 'note', 'tips'].includes(active.site) || articleHash(active.site, active.url) !== active.articleId)
+        throw pipelineError('PIPELINE_STATE_INVALID');
+      const states = await loadReportStates(await listReports(base), base);
+      const saved = [...states.values()].find(s => s.report.article.url === active.url);
+      if (active.evaluation && !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(active.evaluation.id)) throw pipelineError('PIPELINE_STATE_INVALID');
+      const inputExists = active.evaluation && await readFile(join(cwd, '.codex-runtime/incoming', `${active.evaluation.id}.json`)).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+      if (saved && saved.artifactsComplete && (evaluationCompletion(saved.report, saved).complete || active.evaluation && !inputExists)) {
+        state.pendingSync[saved.report.id] = { site: active.site, url: active.url };
+        state.active = null;
+      } else if (active.evaluation && inputExists) {
+        const evaluation = active.evaluation;
+        if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(evaluation.id)) throw pipelineError('PIPELINE_STATE_INVALID');
+        evaluation.inputPath = join(cwd, '.codex-runtime/incoming', `${evaluation.id}.json`);
+        evaluation.stagedPath = join(cwd, '.codex-runtime/staging', active.articleId, 'article.json');
+        try {
+          await saver({ evaluation, cwd, runner: supervised });
+          state.pendingSync[evaluation.id] = { site: active.site, url: active.url };
+        } catch (error) {
+          const code = safeFailure(error);
+          if (fatalCodes.has(code) || /RUN_LEASE|PIPELINE_TIME_LIMIT/.test(code)) throw error;
+          if (staleSaveInputs.has(code)) await rm(join(cwd, '.codex-runtime/incoming', `${evaluation.id}.json`), { force: true });
+          else state.deferredSaves[active.articleId] = active;
+          selected.add(active.url);
+          run.articles.push({ site: active.site, url: active.url, id: evaluation.id, status: 'held', resumedSave: true,
+            failure: { step: 'SAVE', code, attempts: 1 }, elapsedMs: 0 });
+        }
+        state.active = null;
+      } else state.active = null;
+    }
+    for (const deferred of Object.values(state.deferredSaves)) selected.add(deferred.url);
+    await cleanOwnedStages(cwd, state.ownedRuns);
+    state.ownedRuns = [runId]; await saveState();
+    await executionStatus('start', { baseDir: base, now: clock() });
+    await log();
+    const date = dueBatchDate(clock()), batch = await readBatch(date, base);
+    if (collectionIncomplete(batch)) {
+      try { await command('COLLECT', 'collect-candidates.mjs', [`--batch-date=${date}`, ...(batch ? ['--repair'] : [])], 900_000); }
+      catch (error) { if (fatalCodes.has(safeFailure(error)) || /TIME_LIMIT|RUN_LEASE/.test(safeFailure(error))) throw error;
+        run.collectionFailure = safeFailure(error); }
+    }
+    await command('PULL', 'pull-review-decisions.mjs');
+    queue = await refreshedQueue(cwd, clock());
+    await persist(join(base, 'discovery/evaluation-queue.json'), queue);
+    // Keep this invocation's interleaved ordering. Calling nextPending(..., 1)
+    // repeatedly would restart at Brain after every completed article.
+    const plannedUrls = nextPending({ ...queue, items: queue.items.filter(item => retryDue(item, clock())) }, queue.items.length).map(item => item.url);
+    while (run.articles.length < maxArticles) {
+      await check();
+      const pending = Object.entries(state.pendingSync).find(([, value]) => !selected.has(value.url));
+      let item = pending ? { ...pending[1], reportId: pending[0] }
+        : plannedUrls.filter(url => !selected.has(url)).map(url => queue.items.find(e => e.url === url))
+          .find(entry => entry && ['pending', 'needs_review'].includes(entry.status));
+      if (!item) {
+        // Cached manifest values must match the current content, not just an ID.
+        const completeIds = queue.items.filter(e => e.status === 'evaluated' && e.reportId).map(e => e.reportId);
+        const missing = await unverifiedIds(completeIds, await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {}), cwd);
+        const entry = queue.items.find(e => missing.includes(e.reportId) && !selected.has(e.url));
+        if (entry) { item = entry; state.pendingSync[entry.reportId] = { site: entry.site, url: entry.url }; await saveState(); }
+      }
+      if (!item) break;
+      selected.add(item.url);
+      const article = { site: item.site, url: item.url, startedAt: clock().toISOString(), steps: {} };
+      run.articles.push(article); await log();
+      let step = 'SYNC';
+      try {
+        let id = item.reportId;
+        if (!state.pendingSync[id]) {
+          step = 'STAGE';
+          await assertStageCapacity(cwd);
+          const hash = articleHash(item.site, item.url);
+          state.active = { site: item.site, url: item.url, articleId: hash, runId, phase: 'stage' }; await saveState();
+          step = 'STAGE'; const stageStart = clock();
+          article.stageAttempts = [];
+          await retryStep(async attempt => {
+            if (attempt > 1) await cleanOwnedStages(cwd, [runId]);
+            try { return await command('STAGE', 'stage-public-candidate.mjs', [item.site, item.url], 300_000); }
+            catch (error) { article.stageAttempts.push({ attempt, code: safeFailure(error) }); throw error; }
+          }, { check });
+          article.steps.stageMs = clock() - stageStart;
+          state.active.phase = 'evaluate'; await saveState();
+          step = 'EVALUATE';
+          article.evaluationAttempts = [];
+          const evaluation = await retryStep(async attempt => {
+            try {
+              const result = await evaluator({ stagedPath: join(cwd, '.codex-runtime/staging', hash, 'article.json'),
+                cwd, config, runner: supervised, timeoutMs: Math.min(600_000, deadline - clock()) });
+              if (result.metrics) article.evaluationAttempts.push({ attempt, ...result.metrics });
+              return result;
+            } catch (error) {
+              article.evaluationAttempts.push({ attempt, ...(error.metrics ?? {}), failureClass: safeFailure(error) });
+              throw error;
+            }
+          }, { check });
+          article.id = evaluation.id; article.metrics = evaluation.metrics ?? null;
+          // Store metadata only; reconstructed paths are constrained on recovery.
+          state.active.evaluation = { ...evaluation }; delete state.active.evaluation.inputPath; delete state.active.evaluation.stagedPath;
+          state.active.phase = 'save'; await saveState();
+          step = 'SAVE'; const saveStart = clock();
+          await check(); await saver({ evaluation, cwd, runner: supervised });
+          article.steps.saveMs = clock() - saveStart;
+          id = evaluation.id; state.pendingSync[id] = { site: item.site, url: item.url }; state.active = null; await saveState();
+        }
+        article.id = id; step = 'SYNC'; const syncStart = clock();
+        const verified = await sync([id]);
+        article.steps.syncMs = clock() - syncStart; article.fingerprint = verified.fingerprints[id]; article.status = 'synced';
+        delete state.pendingSync[id]; await saveState();
+        const entry = queue.items.find(e => e.url === item.url);
+        if (entry?.processingBlocker) entry.processingBlocker.status = 'RESOLVED';
+        const reports = await listReports(base), reportStates = await loadReportStates(reports, base);
+        const saved = reportStates.get(id);
+        article.publicComplete = Boolean(saved && evaluationCompletion(saved.report, saved).complete);
+        queue = refreshEvaluationQueue(queue, (await readJSON(join(base, 'discovery/state.json')))?.latest,
+          reports, clock().toISOString(), { reportStates, batches: await listBatches(base) });
+      } catch (error) {
+        const code = safeFailure(error); article.status = 'held'; article.failure = { step, code, attempts: error.attempts ?? 1 };
+        const entry = queue.items.find(e => e.url === item.url);
+        if (entry) entry.processingBlocker = { code: fatalCodes.has(code) ? code.toLowerCase() : 'pipeline_error',
+          status: 'OPEN', source: 'execution_error', evidence: `${step}:${code}`, observedAt: clock().toISOString(),
+          ...technicalRetry(entry.processingBlocker, { step, code, now: clock() }) };
+        if (state.active?.phase === 'save') {
+          if (staleSaveInputs.has(code)) await rm(join(cwd, '.codex-runtime/incoming', `${state.active.evaluation.id}.json`), { force: true });
+          else state.deferredSaves[state.active.articleId] = state.active;
+        }
+        state.active = null;
+        await saveState();
+        if (fatalCodes.has(code) || /RUN_LEASE|PIPELINE_TIME_LIMIT|STAGING_CAPACITY/.test(code)) throw error;
+      } finally {
+        article.elapsedMs = clock() - new Date(article.startedAt);
+        await checkLease();
+        await cleanOwnedStages(cwd, [runId]);
+        if (queue) await persist(join(base, 'discovery/evaluation-queue.json'), queue);
+        await log();
+      }
+      // A failed sync remains queued for the next invocation. Continue with a
+      // different article after its two attempts instead of starving the queue.
+      if (stopAfterSynced && run.articles.filter(a => a.status === 'synced' && a.publicComplete).length >= stopAfterSynced) break;
+    }
+    await check();
+    const status = await executionStatus('status', { baseDir: base, now: clock() });
+    const ids = queue.items.filter(e => e.status === 'evaluated' && e.reportId).map(e => e.reportId);
+    const missing = await unverifiedIds(ids, await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {}), cwd);
+    if (!status.continuationRequired && !collectionIncomplete(await readBatch(dueBatchDate(clock()), base))
+      && !Object.keys(state.pendingSync).length && !Object.keys(state.deferredSaves).length && !state.active && !missing.length) {
+      await executionStatus('finish', { baseDir: base, now: clock(), reason: '全候補の評価保存とD1内容指紋の照合を完了' }); run.status = 'finished';
+    } else { await checkpoint('記事数上限または処理可能候補の区切り。残件・未同期は次回継続'); run.status = 'checkpoint'; }
+  } catch (error) {
+    exitCode = safeFailure(error); run.status = 'checkpoint'; run.failure = exitCode;
+    try { await checkLease(); await checkpoint(exitCode); } catch { /* another owner is authoritative */ }
+  } finally {
+    clearInterval(interval); clearTimeout(timer); await heartbeatWork;
+    try {
+      await checkLease();
+      if (state) {
+        const repeatedFailure = exitCode ?? run.collectionFailure ?? run.articles.find(article => article.failure)?.failure.code ?? null;
+        const transition = fatalTransition(state.fatal, repeatedFailure, clock());
+        if (transition.notify) await enqueueNotification({ cwd, now: clock(), id: `fatal-${transition.streak.key}`, kind: 'fatal',
+          body: `記事評価の処理エラー記録：${repeatedFailure}が${transition.streak.count}起動連続で発生しました。\n初回：${transition.streak.firstAt}\n最終：${clock().toISOString()}\nこの起動の同期成功：${run.articles.filter(article => article.status === 'synced').length}件。\n次の毎時起動で再試行します。記録されたエラーと設定を確認してください。` });
+        state.fatal = transition.streak; await saveState();
+        await cleanOwnedStages(cwd, [runId]);
+      }
+      run.endedAt = clock().toISOString(); run.elapsedMs = clock() - startedAt;
+      run.synced = run.articles.filter(a => a.status === 'synced').length;
+      run.completedAndSynced = run.articles.filter(a => a.status === 'synced' && a.publicComplete).length; await log();
+    } finally {
+      // A stale process cannot release a successor's token.
+      await runLease('release', { owner: config.workerOwner, leaseId: acquired.lease.leaseId, baseDir: base, now: clock() }).catch(() => {});
+    }
+  }
+  return run;
+}

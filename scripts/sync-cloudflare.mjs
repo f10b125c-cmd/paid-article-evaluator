@@ -9,16 +9,18 @@ import { loadPurchasedArticles, withCurrentPurchaseStatus } from '../src/purchas
 import { queueView, refreshEvaluationQueue } from '../src/discovery/evaluation-queue.mjs';
 import { evaluationCompletion } from '../src/reports/completion.mjs';
 import { atomicJSON, readJSON, listBatches, saveBatch, dueBatchDate } from '../src/operations/batches.mjs';
+import { acquireFileLock } from '../src/operations/file-lock.mjs';
 
 const dryRun = process.argv.includes('--dry-run'), full = process.argv.includes('--full'), local = process.argv.includes('--local');
+const forceIds = process.argv.filter(arg => arg.startsWith('--force-report=')).map(arg => arg.slice('--force-report='.length));
+if (forceIds.length > 10 || forceIds.some(id => !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id))) throw new Error('INVALID_SYNC_IDS');
 const baseDir = resolve('.app-data'), runtime = resolve('.codex-runtime/cloudflare');
 const manifestPath = resolve(runtime, `${local ? 'local-' : ''}sync-manifest.json`);
 await mkdir(runtime, { recursive: true, mode: 0o700 });
 const lockPath = resolve(runtime, `${local ? 'local-' : ''}sync.lock`);
 let lock;
 if (!dryRun) {
-  try { lock = await open(lockPath, 'wx', 0o600); await lock.writeFile(String(process.pid)); }
-  catch (error) { if (error.code === 'EEXIST') throw new Error('D1_SYNC_ALREADY_RUNNING'); throw error; }
+  lock = await acquireFileLock(lockPath, 'D1_SYNC_ALREADY_RUNNING');
 }
 try {
   const settings = JSON.parse(await readFile(resolve('config/project-evaluation.json'), 'utf8'));
@@ -27,7 +29,11 @@ try {
   const purchased = await loadPurchasedArticles(baseDir);
   const records = await Promise.all(reports.map(async report => ({ report: withCurrentPurchaseStatus(report, purchased),
     evaluationMarkdown: await readEvaluationMarkdown(report.id, baseDir), writingNoteMarkdown: await readWritingNote(report.id, baseDir) })));
-  const oldManifest = await readJSON(manifestPath, {}), previous = full ? {} : oldManifest;
+  const oldManifest = await readJSON(manifestPath, {}), previous = full ? {} : { ...oldManifest };
+  for (const id of forceIds) {
+    if (!records.some(record => record.report.id === id)) throw new Error('SYNC_REPORT_NOT_FOUND');
+    delete previous[id];
+  }
   const batch = buildSyncBatch(records, settings.version, previous);
   const discovery = (await readJSON(resolve(baseDir, 'discovery/state.json')))?.latest;
   let queue = null;
@@ -98,4 +104,4 @@ try {
     if (queue) await atomicJSON(resolve(baseDir, 'discovery/evaluation-queue.json'), queue);
     console.log(`D1内容照合: ${verifyRecords.length}件成功。日次一覧${changedSnapshots.length}件の反映確認が完了しました。`);
   }
-} finally { if (lock) { await lock.close(); await unlink(lockPath); } }
+} finally { if (lock) await lock.close(); }

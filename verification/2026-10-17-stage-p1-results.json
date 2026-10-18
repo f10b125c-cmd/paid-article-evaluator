@@ -1,0 +1,177 @@
+{
+  "dateJST": "2026-10-17",
+  "phase": "P1",
+  "status": "complete",
+  "initialCommit": "beb39a6",
+  "environment": {
+    "node": "v24.19.0",
+    "copy": "/private/tmp/article-stage-p1-aZIp50/project"
+  },
+  "tests": {
+    "command": "node --test tests/*.test.mjs",
+    "passed": 198,
+    "failed": 0,
+    "skipped": 0,
+    "log": "/private/tmp/article-stage-p1-aZIp50/tests-node24.log"
+  },
+  "stageCases": [
+    {
+      "site": "brain",
+      "url": "https://brain-market.com/u/akiracredit/a/bxYjMwcjMgoTZsNWa0JXY",
+      "exitCode": 0,
+      "seconds": 8.9,
+      "status": "staged",
+      "articleId": "013f29d9ed375a2c4a7ed6f32383d3338f6702907fd57d11cc6cf2f008bf1e78",
+      "path": "/private/tmp/article-stage-p1-aZIp50/project/.codex-runtime/staging/013f29d9ed375a2c4a7ed6f32383d3338f6702907fd57d11cc6cf2f008bf1e78/article.json",
+      "imageCount": 1,
+      "capturedImageCount": 1,
+      "unavailableImageCount": 0,
+      "partCount": 2,
+      "blocks": 121,
+      "images": [
+        {
+          "ordinal": 0,
+          "captureStatus": "captured",
+          "parts": [
+            {
+              "file": "image-000-000.png",
+              "offset": 0,
+              "height": 479
+            },
+            {
+              "file": "image-000-001.png",
+              "offset": 478,
+              "height": 459
+            }
+          ],
+          "visuallyRead": false
+        }
+      ],
+      "files": [
+        {
+          "file": "image-000-000.png",
+          "sha256": "848550e934287b78d0a06b43995454b513ccb7bafa7559af2877f66949fbbcf4"
+        },
+        {
+          "file": "image-000-001.png",
+          "sha256": "339b4c5b65d3b436fcca50b1a7d2c6c9ea5b75b6b1eb15c4ae1c8cae85883fa7"
+        }
+      ]
+    },
+    {
+      "site": "tips",
+      "url": "https://tips.jp/u/saku_ai_shikumi/a/d1WA0K7J",
+      "exitCode": 0,
+      "seconds": 5.3,
+      "status": "staged",
+      "articleId": "0c1de153b7816c0e0dff9ce644eb328bcb699a208b0b54baf46c93d9c924aa70",
+      "path": "/private/tmp/article-stage-p1-aZIp50/project/.codex-runtime/staging/0c1de153b7816c0e0dff9ce644eb328bcb699a208b0b54baf46c93d9c924aa70/article.json",
+      "imageCount": 1,
+      "capturedImageCount": 1,
+      "unavailableImageCount": 0,
+      "partCount": 1,
+      "blocks": 53,
+      "images": [
+        {
+          "ordinal": 0,
+          "captureStatus": "captured",
+          "parts": [
+            {
+              "file": "image-000-000.png",
+              "offset": 0,
+              "height": 376
+            }
+          ],
+          "visuallyRead": false
+        }
+      ],
+      "files": [
+        {
+          "file": "image-000-000.png",
+          "sha256": "be516ecdc56ca7eba2527919664860f28b6eb84086c3cb0b68980ae2a9d14139"
+        }
+      ]
+    },
+    {
+      "site": "note",
+      "url": "https://note.com/lithe_donkey8591/n/ne03a6eec7cd3",
+      "exitCode": 0,
+      "seconds": 4.1,
+      "status": "staged",
+      "articleId": "49599852df6238c494521fd473b6c7c14e68e6655ae64ec301873ecca5689530",
+      "path": "/private/tmp/article-stage-p1-aZIp50/project/.codex-runtime/staging/49599852df6238c494521fd473b6c7c14e68e6655ae64ec301873ecca5689530/article.json",
+      "imageCount": 1,
+      "capturedImageCount": 1,
+      "unavailableImageCount": 0,
+      "partCount": 1,
+      "blocks": 1,
+      "images": [
+        {
+          "ordinal": 0,
+          "captureStatus": "captured",
+          "parts": [
+            {
+              "file": "image-000-000.png",
+              "offset": 0,
+              "height": 324
+            }
+          ],
+          "visuallyRead": false
+        }
+      ],
+      "files": [
+        {
+          "file": "image-000-000.png",
+          "sha256": "94eeca5f6d5640478d58b51ed0fd157be88ce76667f4acafa371bf34e05ecdc5"
+        }
+      ]
+    },
+    {
+      "site": "note",
+      "url": "https://note.com/fujif_lauren213/n/n726fedb387f7",
+      "exitCode": 1,
+      "seconds": 2.5,
+      "status": "failed",
+      "articleId": "0263dd22959f0ec64a534dcd3aadaedf54dbf57b1cc2af1ef40c24634f81af57",
+      "observedAt": "2026-10-17T07:39:38.319Z",
+      "reason": {
+        "code": "BODY_OR_BOUNDARY_UNCONFIRMED",
+        "stage": "scope_validation"
+      },
+      "path": "/private/tmp/article-stage-p1-aZIp50/project/.codex-runtime/staging/0263dd22959f0ec64a534dcd3aadaedf54dbf57b1cc2af1ef40c24634f81af57/failure.json"
+    }
+  ],
+  "productionCheck": {
+    "files": 4925,
+    "unchanged": true,
+    "beforeSha256": "7984545579af65bfe0b2ed339af8b2bf5688773c7019e250937d9b36dd11b463",
+    "afterSha256": "7984545579af65bfe0b2ed339af8b2bf5688773c7019e250937d9b36dd11b463"
+  },
+  "remainingOwnedTemporaryDirectories": [],
+  "sourceFiles": {
+    "package.json": "815202242210553c506b74e5b2b2e460c2f8abbd9e37b0a7c517329c6955c0a0",
+    "scripts/read-public-candidate.mjs": "a18d4014e56ec8504c271acfab7705a851c0e7cde4619f69eb1f75270c0f6bb9",
+    "scripts/stage-public-candidate.mjs": "c46a133720a172919ccba86964d99af5769ff8a94e30109cf3a88efffac70e3e",
+    "src/acquisition/stage-public-candidate.mjs": "b41444ce75c1776926be1f14e4bcfba4113cc47a56add9dd99cd439a84f87717",
+    "src/acquisition/reader-error.mjs": "bb1eb97a93fc64d576b0f47bde2141615237e88d80dd58b258c7f048047b4f97",
+    "tests/staging.test.mjs": "7986cc18d993d94ef80d6c5d1fd0e3934525261670b9ad51a8e7e0feb6a17e23"
+  },
+  "additionalCollectionCheck": {
+    "site": "note",
+    "newCandidates": 5,
+    "exitCode": 1,
+    "reason": "--site=noteでnote新着5件は取得できたが、既存collectorの全媒体目標判定が未指定のBrain/Tips 0/5を不足として扱った",
+    "log": "/private/tmp/article-stage-p1-aZIp50/note-collection.log"
+  },
+  "visualInspection": {
+    "openedAllParts": true,
+    "node24PngMatchesInspectedPng": true,
+    "notes": {
+      "brain": "書籍表紙の上下2パートを表示して確認",
+      "tips": "AIと人の作業分担の図を表示して確認",
+      "note": "空と電柱のアイキャッチ写真を表示して確認"
+    },
+    "visuallyReadFlagsRemainFalse": true
+  },
+  "testedCopySourceMatches": true
+}

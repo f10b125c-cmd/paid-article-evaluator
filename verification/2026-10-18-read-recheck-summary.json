@@ -1,0 +1,33 @@
+{
+  "verifiedAt": "2026-10-18T02:13:23.249432+00:00",
+  "modelCalls": 0,
+  "productionQueueWrites": 0,
+  "d1Writes": 0,
+  "summary": [
+    {
+      "site": "brain",
+      "checked": 3,
+      "staged": 3,
+      "fullyCapturedScope": 3,
+      "failureCodes": {}
+    },
+    {
+      "site": "note",
+      "checked": 24,
+      "staged": 23,
+      "fullyCapturedScope": 22,
+      "failureCodes": {
+        "HTTP_404": 1
+      }
+    },
+    {
+      "site": "tips",
+      "checked": 12,
+      "staged": 6,
+      "fullyCapturedScope": 4,
+      "failureCodes": {
+        "COPY_GUARD_SUSPECTED": 6
+      }
+    }
+  ]
+}

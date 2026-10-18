@@ -1,0 +1,403 @@
+{
+  "ids": [
+    "brain-00f279e053d7046a98ee5d047c238eaa",
+    "tips-ai-donyu-7steps-20261014",
+    "brain-491f70d06239a4ee9640321734408cda",
+    "note-noa3501-fx-scalping-signals-20261016",
+    "note-83c1428f3229ee6b731fefdd5384d2bf"
+  ],
+  "articles": [
+    {
+      "site": "brain",
+      "url": "https://brain-market.com/u/japongo/a/b1ADNwcjMgoTZsNWa0JXY",
+      "startedAt": "2026-10-17T21:05:37.912Z",
+      "steps": {
+        "stageMs": 7997,
+        "saveMs": 466,
+        "syncMs": 36798
+      },
+      "stageAttempts": [],
+      "evaluationAttempts": [
+        {
+          "attempt": 1,
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 37507,
+          "stageSha256": "7a005222f1bd5588eefbb6804a16c779eb8846967a589cc474887a111b7b7f1a",
+          "promptCharacters": 3463,
+          "attachedImages": 1,
+          "stagedImageCount": 1,
+          "sessionId": "01a14baf-61ad-7902-8f63-c20115f20e4d",
+          "usage": {
+            "input_tokens": 16219,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4858,
+            "reasoning_output_tokens": 0
+          },
+          "failureClass": "EVALUATION_IDENTITY_MISMATCH",
+          "errors": []
+        },
+        {
+          "attempt": 2,
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 28749,
+          "stageSha256": "7a005222f1bd5588eefbb6804a16c779eb8846967a589cc474887a111b7b7f1a",
+          "promptCharacters": 3463,
+          "attachedImages": 1,
+          "stagedImageCount": 1,
+          "sessionId": "01a14baf-f421-7740-834e-6cdea7c9ddf1",
+          "usage": {
+            "input_tokens": 16219,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3750,
+            "reasoning_output_tokens": 67
+          },
+          "failureClass": null,
+          "errors": []
+        }
+      ],
+      "id": "brain-00f279e053d7046a98ee5d047c238eaa",
+      "metrics": {
+        "model": "gpt-6-luna",
+        "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        "elapsedMs": 28749,
+        "stageSha256": "7a005222f1bd5588eefbb6804a16c779eb8846967a589cc474887a111b7b7f1a",
+        "promptCharacters": 3463,
+        "attachedImages": 1,
+        "stagedImageCount": 1,
+        "sessionId": "01a14baf-f421-7740-834e-6cdea7c9ddf1",
+        "usage": {
+          "input_tokens": 16219,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 3750,
+          "reasoning_output_tokens": 67
+        },
+        "failureClass": null,
+        "errors": []
+      },
+      "fingerprint": "cd215eff7684c8ca22560a64f214683022a33e360fc8a8b7ac457a5da36e2ee0",
+      "status": "synced",
+      "publicComplete": true,
+      "elapsedMs": 113053,
+      "runId": "bb37fbfd-6705-46a5-b0b9-e15e231d53dd",
+      "title": "「もし過去に戻って、完全ゼロから言語を学び直すなら何をしますか？」",
+      "quality": 41.25,
+      "fit": 14.705882352941176,
+      "marketing": 48.75,
+      "total": 28,
+      "inputTokensAllAttempts": 32438,
+      "ui": {
+        "checkedAt": "2026-10-18T02:21:08.013839+00:00",
+        "app": "https://article-evaluator-private.f10b125c.workers.dev/",
+        "screenshot": "2026-10-18-p3-card-1.png",
+        "snapshot": "2026-10-18-p3-card-1.txt",
+        "snapshotSha256": "f23d3526a576436e4aaec5188910ab443aafbe2f7b005379b1411e7c7f3989f7",
+        "score": 28,
+        "partialLabel": false
+      },
+      "freshRemoteFingerprint": "cd215eff7684c8ca22560a64f214683022a33e360fc8a8b7ac457a5da36e2ee0"
+    },
+    {
+      "site": "tips",
+      "url": "https://tips.jp/u/sunsan/a/ai-donyu-7steps",
+      "startedAt": "2026-10-17T21:12:19.186Z",
+      "steps": {
+        "stageMs": 9183,
+        "saveMs": 1024,
+        "syncMs": 44477
+      },
+      "stageAttempts": [],
+      "evaluationAttempts": [
+        {
+          "attempt": 1,
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 34240,
+          "stageSha256": "44f9cce4ceb00e9309f4d88fe8adb738ea542db009102cd8abe66a39ac3d1281",
+          "promptCharacters": 3463,
+          "attachedImages": 0,
+          "stagedImageCount": 0,
+          "sessionId": "01a14bb5-928f-7c63-a1f1-3d6e85aa6d37",
+          "usage": {
+            "input_tokens": 18240,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4229,
+            "reasoning_output_tokens": 0
+          },
+          "failureClass": null,
+          "errors": []
+        }
+      ],
+      "id": "tips-ai-donyu-7steps-20261014",
+      "metrics": {
+        "model": "gpt-6-luna",
+        "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        "elapsedMs": 34240,
+        "stageSha256": "44f9cce4ceb00e9309f4d88fe8adb738ea542db009102cd8abe66a39ac3d1281",
+        "promptCharacters": 3463,
+        "attachedImages": 0,
+        "stagedImageCount": 0,
+        "sessionId": "01a14bb5-928f-7c63-a1f1-3d6e85aa6d37",
+        "usage": {
+          "input_tokens": 18240,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 4229,
+          "reasoning_output_tokens": 0
+        },
+        "failureClass": null,
+        "errors": []
+      },
+      "fingerprint": "1238491c009e7bbc7cd86937cee31ecffd955785c914b4ea1708432789dd406b",
+      "status": "synced",
+      "publicComplete": true,
+      "elapsedMs": 96255,
+      "runId": "bb37fbfd-6705-46a5-b0b9-e15e231d53dd",
+      "title": "会社にAIを入れる前に、経営者がやる7つの工程｜現状診断から全社展開・統制まで、90日の導入計画書（規程の骨子・診断シート付き） | Tips",
+      "quality": 72.5,
+      "fit": 14.705882352941176,
+      "marketing": 80,
+      "total": 44,
+      "inputTokensAllAttempts": 18240,
+      "ui": {
+        "checkedAt": "2026-10-18T02:21:08.016059+00:00",
+        "app": "https://article-evaluator-private.f10b125c.workers.dev/",
+        "screenshot": "2026-10-18-p3-card-2.png",
+        "snapshot": "2026-10-18-p3-card-2.txt",
+        "snapshotSha256": "630442b1e63eaa7085aa7cfafefc112ce15eb1feef8b5a834fcb97e482c073ef",
+        "score": 44,
+        "partialLabel": false
+      },
+      "freshRemoteFingerprint": "1238491c009e7bbc7cd86937cee31ecffd955785c914b4ea1708432789dd406b"
+    },
+    {
+      "site": "brain",
+      "url": "https://brain-market.com/u/kkfumykk/a/bwADNwcjMgoTZsNWa0JXY",
+      "startedAt": "2026-10-18T02:13:25.810Z",
+      "steps": {
+        "stageMs": 10590,
+        "saveMs": 551,
+        "syncMs": 25502
+      },
+      "stageAttempts": [],
+      "evaluationAttempts": [
+        {
+          "attempt": 1,
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 33045,
+          "stageSha256": "17aeeeff9c19837cf4316fb73ceab92409cd4c78514e5dc7690b267765d9b9fe",
+          "promptCharacters": 3463,
+          "attachedImages": 1,
+          "stagedImageCount": 1,
+          "sessionId": "01a14cc9-37f9-73e3-b6e1-23876e8c558b",
+          "usage": {
+            "input_tokens": 14879,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3886,
+            "reasoning_output_tokens": 195
+          },
+          "failureClass": null,
+          "errors": []
+        }
+      ],
+      "id": "brain-491f70d06239a4ee9640321734408cda",
+      "metrics": {
+        "model": "gpt-6-luna",
+        "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        "elapsedMs": 33045,
+        "stageSha256": "17aeeeff9c19837cf4316fb73ceab92409cd4c78514e5dc7690b267765d9b9fe",
+        "promptCharacters": 3463,
+        "attachedImages": 1,
+        "stagedImageCount": 1,
+        "sessionId": "01a14cc9-37f9-73e3-b6e1-23876e8c558b",
+        "usage": {
+          "input_tokens": 14879,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 3886,
+          "reasoning_output_tokens": 195
+        },
+        "failureClass": null,
+        "errors": []
+      },
+      "fingerprint": "c6c8202f67dc20fb5ab07f14a1ad41ec8db56baf1653d2285155a69cedbc5587",
+      "status": "synced",
+      "publicComplete": true,
+      "elapsedMs": 71699,
+      "runId": "f6342501-1bbe-4d68-8ed6-8ba9488db62f",
+      "title": "PixAI デイリークレジット完全自動回収ツール｜複数アカウント対応・毎朝PC起動時に全自動巡回",
+      "quality": 50,
+      "fit": 19.11764705882353,
+      "marketing": 53.75,
+      "total": 35,
+      "inputTokensAllAttempts": 14879,
+      "ui": {
+        "checkedAt": "2026-10-18T02:21:08.016959+00:00",
+        "app": "https://article-evaluator-private.f10b125c.workers.dev/",
+        "screenshot": "2026-10-18-p3-card-3.png",
+        "snapshot": "2026-10-18-p3-card-3.txt",
+        "snapshotSha256": "2aab1f652d1c3453a374eb5cb5eb9a62b13a707d13027b778f865d452fac8a9d",
+        "score": 35,
+        "partialLabel": false
+      },
+      "freshRemoteFingerprint": "c6c8202f67dc20fb5ab07f14a1ad41ec8db56baf1653d2285155a69cedbc5587"
+    },
+    {
+      "site": "note",
+      "url": "https://note.com/noa3501/n/nb8a39d38c0e0",
+      "startedAt": "2026-10-18T02:14:37.531Z",
+      "steps": {
+        "stageMs": 15240,
+        "saveMs": 459,
+        "syncMs": 23821
+      },
+      "stageAttempts": [],
+      "evaluationAttempts": [
+        {
+          "attempt": 1,
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 36531,
+          "stageSha256": "20bf9243f02d76461ebabd4daf97c60609d56d3b1e3f5219a96ca2f1ca55d210",
+          "promptCharacters": 3463,
+          "attachedImages": 16,
+          "stagedImageCount": 15,
+          "sessionId": "01a14cca-5f43-7cb0-9742-a6d717957d1e",
+          "usage": {
+            "input_tokens": 23848,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4332,
+            "reasoning_output_tokens": 193
+          },
+          "failureClass": null,
+          "errors": []
+        }
+      ],
+      "id": "note-noa3501-fx-scalping-signals-20261016",
+      "metrics": {
+        "model": "gpt-6-luna",
+        "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        "elapsedMs": 36531,
+        "stageSha256": "20bf9243f02d76461ebabd4daf97c60609d56d3b1e3f5219a96ca2f1ca55d210",
+        "promptCharacters": 3463,
+        "attachedImages": 16,
+        "stagedImageCount": 15,
+        "sessionId": "01a14cca-5f43-7cb0-9742-a6d717957d1e",
+        "usage": {
+          "input_tokens": 23848,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 4332,
+          "reasoning_output_tokens": 193
+        },
+        "failureClass": null,
+        "errors": []
+      },
+      "fingerprint": "fd759dee8683f7d2339c12c7df4380b70a8adad741efb91485a509eb6dd0e4d5",
+      "status": "synced",
+      "publicComplete": true,
+      "elapsedMs": 77498,
+      "runId": "f6342501-1bbe-4d68-8ed6-8ba9488db62f",
+      "title": "専業FX 週間で500pips 1日あたり50～100pips前後 スキャルピン&デイトレードのサインツール兼シグナルツール｜Rengoku",
+      "quality": 61.25,
+      "fit": 7.352941176470588,
+      "marketing": 58.75,
+      "total": 34,
+      "inputTokensAllAttempts": 23848,
+      "ui": {
+        "checkedAt": "2026-10-18T02:21:08.017292+00:00",
+        "app": "https://article-evaluator-private.f10b125c.workers.dev/",
+        "screenshot": "2026-10-18-p3-card-4.png",
+        "snapshot": "2026-10-18-p3-card-4.txt",
+        "snapshotSha256": "124afe20a4800a4cd4a3ebe3682e752d2e918a28aa00ea9e4042c7d47179799f",
+        "score": 34,
+        "partialLabel": false
+      },
+      "freshRemoteFingerprint": "fd759dee8683f7d2339c12c7df4380b70a8adad741efb91485a509eb6dd0e4d5"
+    },
+    {
+      "site": "note",
+      "url": "https://note.com/bright_hebe8506/n/na304364a0d86",
+      "startedAt": "2026-10-18T02:16:10.808Z",
+      "steps": {
+        "stageMs": 9020,
+        "saveMs": 306,
+        "syncMs": 21926
+      },
+      "stageAttempts": [],
+      "evaluationAttempts": [
+        {
+          "attempt": 1,
+          "model": "gpt-6-luna",
+          "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+          "elapsedMs": 35052,
+          "stageSha256": "fa6e3f80ce1a12da7f437f043c3f5816d7a59a6bd4b498f552ab3bbec162808f",
+          "promptCharacters": 3463,
+          "attachedImages": 1,
+          "stagedImageCount": 1,
+          "sessionId": "01a14ccb-b330-74a2-b71e-835222fef439",
+          "usage": {
+            "input_tokens": 17574,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 4504,
+            "reasoning_output_tokens": 0
+          },
+          "failureClass": null,
+          "errors": []
+        }
+      ],
+      "id": "note-83c1428f3229ee6b731fefdd5384d2bf",
+      "metrics": {
+        "model": "gpt-6-luna",
+        "cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        "elapsedMs": 35052,
+        "stageSha256": "fa6e3f80ce1a12da7f437f043c3f5816d7a59a6bd4b498f552ab3bbec162808f",
+        "promptCharacters": 3463,
+        "attachedImages": 1,
+        "stagedImageCount": 1,
+        "sessionId": "01a14ccb-b330-74a2-b71e-835222fef439",
+        "usage": {
+          "input_tokens": 17574,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 4504,
+          "reasoning_output_tokens": 0
+        },
+        "failureClass": null,
+        "errors": []
+      },
+      "fingerprint": "6843c8405160d03964d01b591b93b8c49113b1729bd435cd3305e24625bd1cb1",
+      "status": "synced",
+      "publicComplete": true,
+      "elapsedMs": 66997,
+      "runId": "f6342501-1bbe-4d68-8ed6-8ba9488db62f",
+      "title": "次元上昇の直前に「最悪の過去」が蘇る理由〜シルバーバーチが明かす「エネルギー臨界点」の真実〜｜天のささやき",
+      "quality": 45,
+      "fit": 19.11764705882353,
+      "marketing": 41.25,
+      "total": 32,
+      "inputTokensAllAttempts": 17574,
+      "ui": {
+        "checkedAt": "2026-10-18T02:21:08.017547+00:00",
+        "app": "https://article-evaluator-private.f10b125c.workers.dev/",
+        "screenshot": "2026-10-18-p3-card-5.png",
+        "snapshot": "2026-10-18-p3-card-5.txt",
+        "snapshotSha256": "0aa6dfdea4768f4a3096e8c1db4adaf474df2a67cfb04fafccb8d0cd66dc8437",
+        "score": 32,
+        "partialLabel": false
+      },
+      "freshRemoteFingerprint": "6843c8405160d03964d01b591b93b8c49113b1729bd435cd3305e24625bd1cb1"
+    }
+  ],
+  "status": "five_complete_synced_and_rendered",
+  "freshRemoteCount": 5
+}

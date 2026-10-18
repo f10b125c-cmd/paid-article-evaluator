@@ -1,0 +1,22 @@
+{
+  "source": "利用者から共有されたClaude Code検証ログ",
+  "capturedAtJST": "2026-10-17 16:26:57",
+  "url": "https://note.com/kinpatsu_shahu/n/n3ffb8058cc22",
+  "command": "node scripts/read-public-candidate.mjs note https://note.com/kinpatsu_shahu/n/n3ffb8058cc22 --capture-image=1",
+  "exitCodeReportedByUser": 0,
+  "logReadConfirmed": true,
+  "status": "extracted",
+  "imageCount": 2,
+  "ordinal": 1,
+  "parts": 1,
+  "visuallyReadInCaptureJson": false,
+  "visualInspectionReportedByUser": "ChatGPTで使えるSNSプロンプト5選のアイキャッチ画像を目視",
+  "pngDeletedByUser": true,
+  "failureExample": {
+    "url": "https://note.com/natty_mimosa8652/n/nac87a7eba54d",
+    "status": "needs_confirmation",
+    "code": "BODY_OR_BOUNDARY_UNCONFIRMED"
+  },
+  "temporarySource": "/private/tmp/claude-501/-Users-apple/a64a54d4-b7ba-48db-ab27-4ca69a9bf64a/scratchpad/note-trial/",
+  "copiedRawArticleOrPng": false
+}
