@@ -425,16 +425,16 @@ test('先頭3件が保留でも、次起動は未試行の記事へ進み、保�
  for(const entry of queue.items.filter(item=>blocked.has(item.url))){assert.equal(entry.status,'pending');assert.equal(entry.processingBlocker.failureCount,1);assert.equal(retryDue(entry,now),false);}
 });
 
-test('25記事を保存した後、SYNCとVERIFYを各1回だけ呼び、全件を照合する', async t => {
-  const f = await setup(t, 26); const groups = [];
+test('32候補を保存した後、SYNCとVERIFYを各1回だけ呼び、全件を照合する', async t => {
+  const f = await setup(t, 33); const groups = [];
   const result = await runPipeline({ ...f, runner: async options => {
     if (options.args[0].endsWith('/sync-cloudflare.mjs')) {
-      assert.equal(f.evaluated.length, 25); groups.push(options.args.slice(1));
+      assert.equal(f.evaluated.length, 32); groups.push(options.args.slice(1));
     }
     return f.runner(options);
   } });
-  assert.equal(result.articles.length, 25); assert.equal(result.synced, 25);
-  assert.equal(result.syncBatch.count, 25); assert.equal(groups.length, 1); assert.equal(groups[0].length, 25);
+  assert.equal(result.articles.length, 32); assert.equal(result.synced, 32);
+  assert.equal(result.syncBatch.count, 32); assert.equal(groups.length, 1); assert.equal(groups[0].length, 32);
   assert.equal(f.calls.filter(c => c === 'verify-pipeline-sync.mjs').length, 1);
   assert.ok(result.articles.every(a => a.publicComplete && Number.isFinite(a.steps.syncMs)
     && Number.isFinite(a.steps.verifyMs) && a.syncTimeAllocation === 'equal_share_of_final_batch'));
