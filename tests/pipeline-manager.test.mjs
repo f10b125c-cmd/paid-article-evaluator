@@ -260,11 +260,14 @@ test('一括同期が2回失敗したら全保存済み記事を同期待ちに�
   const resumed = await runPipeline(f); assert.equal(resumed.synced, 3); assert.equal(f.evaluated.length, 3);
 });
 test('次回起動では処理上限を超える既存の同期待ちも全件同期・照合する', async t => {
-  const f = await setup(t, 2); let canSync = false;
+  const f = await setup(t, 2); let canSync = false, tick = 0;
+  f.clock = () => new Date(now.getTime() + tick++ * 1000);
   const runner = async options => options.args[0].endsWith('/sync-cloudflare.mjs') && !canSync
     ? { code: 1, stdout: '', stderr: '', elapsedMs: 1 } : f.runner(options);
   const first = await runPipeline({ ...f, runner, maxArticles: 2 }); assert.equal(first.synced, 0);
-  assert.equal(Object.keys((await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync).length, 2);
+  const receipts = (await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'))).pendingSync;
+  assert.equal(Object.keys(receipts).length, 2);
+  assert.ok(Object.values(receipts).every(receipt => receipt.elapsedMs > 0));
   canSync = true; const groups = [];
   const second = await runPipeline({ ...f, maxArticles: 1, runner: async options => {
     if (options.args[0].endsWith('/sync-cloudflare.mjs')) groups.push(options.args.slice(1));
@@ -274,6 +277,10 @@ test('次回起動では処理上限を超える既存の同期待ちも全件�
   assert.equal(groups.length, 1); assert.equal(groups[0].length, 2); assert.equal(f.evaluated.length, 2);
   assert.ok(second.articles.every(article => ['stageMs', 'evaluateMs', 'saveMs'].every(key =>
     Object.hasOwn(article.steps, key))));
+  for (const article of second.articles) {
+    const receipt = receipts[article.id];
+    assert.equal(article.elapsedMs, receipt.elapsedMs + article.steps.syncMs + article.steps.verifyMs);
+  }
 });
 test('D1の実エラーは安全なコードに限定して記録し、DNSと内容不一致を区別する', () => {
   for (const [stderr, expected] of [['Error: D1_COMMAND_FAILED:DNS', 'D1_DNS'], ['Error: D1_COMMAND_FAILED:AUTHENTICATION', 'AUTHENTICATION'],
