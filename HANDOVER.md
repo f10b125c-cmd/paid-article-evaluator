@@ -18,14 +18,16 @@
 
 | 内容 | 正本・現在版 |
 | --- | --- |
-| 日時・件数・順序・継続・完了・朝の報告 | [docs/15](docs/15-codex-scheduled-evaluation.md) v1.12 |
-| 公開一覧の取得・取得失敗の復旧 | [docs/09](docs/09-collection-spec.md) v1.3 |
-| 本文・画像確認、16軸、保存品質 | [docs/17](docs/17-evaluation-procedure.md) v1.28 |
-| D1同期・再試行・内容照合 | [docs/18](docs/18-cloudflare-sync-handover.md) v1.1 |
+| 新方式P3の起動・件数上限・処理順・継続・完了・通知 | [スクリプト版運用手順](docs/pipeline-operations.md)、[承認済み提案](docs/proposals/2026-10-17-script-pipeline.md) |
+| 公開一覧の取得条件 | [docs/09](docs/09-collection-spec.md) v1.3 |
+| 採点基準・公開範囲の原則と、要約プロンプトの同期 | [採点基準の保守手順](docs/evaluation-criteria-maintenance.md)、[docs/02](docs/02-evaluation-policy.md)、docs/17の採点・公開範囲の原則 |
+| D1同期・内容照合の原則 | スクリプト版運用手順、[docs/18](docs/18-cloudflare-sync-handover.md) v1.1 |
 | 利用者の目的・経験・予算 | [docs/06](docs/06-project-profile.md)、[設定JSON](config/project-evaluation.json) v6 |
 | 実際の購入判定 | [codex-report.mjs](src/reports/codex-report.mjs)、[policy.mjs](src/evaluation/policy.mjs) |
 
-本書は引き継ぎの要約。上記の専門手順と実装を勝手に上書きしない。古い履歴・初期設計にある新着20件、6時終了、1日1件、最大60/120件、Terra指定等を復活させない。docs/01・06・10・16等には初期の未実装表現や旧件数が残るため、現行実装と上記の正本を優先する。
+本書は引き継ぎの要約。docs/15の10分ごとの旧チャット再開、docs/17の手順書の毎回再読・手動実行手順は参照用。新方式はlaunchdと管理スクリプトが処理し、通知専用Lunaチャットが報告する。2026-10-18は準備条件を満たし次第、23時を待たず開始する利用者指示が優先する。
+
+古い履歴・初期設計にある新着20件、6時終了、1日1件、最大60/120件、Terra指定等を復活させない。docs/01・06・10・16等の旧記述と現在の運用が異なる場合は、上記の正本と実装を優先する。
 
 ## 3. 利用者のプロジェクト
 

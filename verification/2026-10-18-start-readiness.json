@@ -1,0 +1,52 @@
+{
+  "checkedAt": "2026-10-18T07:09:52.655876+00:00",
+  "requestedStartPolicy": "start immediately after all preparation conditions pass",
+  "implementationCommit": "9c87e9c",
+  "recommendations": {
+    "1": "implementation committed; documentation and this readiness record committed together before enablement",
+    "2": "reader fixes, repeated-error and independent health monitoring verified",
+    "3": "legacy execution notices and criteria maintenance/baseline verified",
+    "4": "managed Node24 and idempotent registration verified; interim job absent"
+  },
+  "tests": {
+    "pass": 268,
+    "fail": 0,
+    "skipped": 0
+  },
+  "reviews": [
+    {
+      "phase": "p2",
+      "round": 3,
+      "verdict": "PASS"
+    },
+    {
+      "phase": "p3",
+      "round": 6,
+      "verdict": "PASS"
+    },
+    {
+      "phase": "p3",
+      "round": 7,
+      "verdict": "PASS"
+    }
+  ],
+  "readerRecheck": {
+    "checked": 39,
+    "staged": 32,
+    "remainingFailures": {
+      "COPY_GUARD_SUSPECTED": 6,
+      "HTTP_404": 1
+    },
+    "partialStages": 3,
+    "fullScopeAndImages": 29
+  },
+  "publicScoredCards": 5,
+  "freshD1Fingerprints": 5,
+  "criteriaBaselineVerified": true,
+  "launchdPreflight": {
+    "exitCode": 0,
+    "status": "skipped",
+    "reason": "NOT_ENABLED_YET"
+  },
+  "startNotYetEnabled": true
+}

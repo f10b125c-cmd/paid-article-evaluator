@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "recordedAt": "2026-10-18T07:07:14.726575+00:00",
+  "purpose": "Reviewed source-to-prompt maintenance baseline; verify before changes/start. Runtime does not auto-regenerate prompt.",
+  "reviews": [
+    "P2 round 3 PASS",
+    "P3 round 7 PASS"
+  ],
+  "files": [
+    {
+      "path": "docs/02-evaluation-policy.md",
+      "sha256": "3655dd94ffa758bef6855872a15d283692acfbde631d04aa46a3a820d25eded7"
+    },
+    {
+      "path": "docs/06-project-profile.md",
+      "sha256": "e36e3cacd0f8f2acee3ea0b688bbb1aa1fb3c6c4800739bce2932a4e4092721c"
+    },
+    {
+      "path": "docs/17-evaluation-procedure.md",
+      "sha256": "ead4f9ed5cd6e626244f279fc9ac610e0e9489f521bbd4102397d4c329c5c7dd"
+    },
+    {
+      "path": "config/project-evaluation.json",
+      "sha256": "dc128f21a0621663829e6149a781a5a910dd5ec49fa194e778254fbb667a3f8a"
+    },
+    {
+      "path": "src/evaluation/policy.mjs",
+      "sha256": "3a7357b336e805d6b5caa255070b3c3658b24db6c1702f8983188fb5c6dbd26b"
+    },
+    {
+      "path": "src/reports/codex-report.mjs",
+      "sha256": "b3b64f2e3610f79d763c5cb5b36b0b07a0cd126f7917caa35c70a4a8539d3c12"
+    },
+    {
+      "path": "config/evaluation-prompt.md",
+      "sha256": "701ab837308a2d8b1905ce0b0b41c3f34880702c7ba5b2542b06e152844c2789"
+    },
+    {
+      "path": "config/evaluation-output.schema.json",
+      "sha256": "63bad677ee8b9095800c8aae045239c999232f6ad1ce2376242328306cf79d82"
+    }
+  ]
+}
