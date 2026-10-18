@@ -66,3 +66,19 @@ test('TipsのYouTube再生アイコンが重なる公開ポスターを撮影で
   assert.equal(result.parts.length, 1);
   assert.match(result.path, /article-public-image-/);
 });
+
+test('Brainの動画再生ボタンが重なる公開ポスターを固定ヘッダー外で撮影できる', async t => {
+  const { chromium } = loadPlaywright();
+  const browser = await chromium.launch({ headless: true });
+  let captureDirectory;
+  t.after(async () => { if (captureDirectory) await rm(captureDirectory, { recursive: true, force: true }); await browser.close(); });
+  const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+  const pixel = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="blue"/></svg>')}`;
+  await page.setContent(`<style>body{margin:0}.header{position:fixed;top:0;left:0;width:100%;height:77px;background:#333;z-index:10}.body{position:relative;padding-top:700px}.line{position:relative;width:640px;height:360px}.container{position:relative;width:640px;height:360px}.container img{width:640px;height:360px}.play{position:absolute;left:288px;top:148px;width:64px;height:64px}</style><header class="header"></header><div class="body"><div class="_line_fixture line"><div class="_container_fixture container"><img src="${pixel}"><button class="_playButton_fixture play" aria-label="再生"><svg width="64" height="64"><circle cx="32" cy="32" r="30" fill="red"/></svg></button></div></div><div class="_purchase_info_header_fixture">ここから先は</div><div class="_container_block_fixture"><span class="_price_fixture">¥1980</span></div></div>`);
+  const extraction = await page.evaluate(readPublicDom, { site: 'brain', boundary: 'ここから先は' });
+  assert.equal(extraction.status, 'extracted');
+  const result = await capturePublicImage(page, { site: 'brain', boundary: 'ここから先は', ordinal: 0, extraction });
+  captureDirectory = dirname(result.path);
+  assert.equal(result.parts.length, 2);
+  assert.match(result.path, /article-public-image-/);
+});

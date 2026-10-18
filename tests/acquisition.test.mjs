@@ -195,6 +195,15 @@ test('文字を持たない透明な装飾ボタンでBrainの本文行を除外
   assert.deepEqual(raw.blocks, ['画面で読める説明']);
   assert.equal(raw.omittedUnits, 0);
 });
+test('note: 透明で文字を持たないホバーツールバーの子要素を本文欠落と誤判定しない', async () => {
+  const raw = await read('note', note('<p>読める無料本文</p><p>続きの段落'
+    + '<span class="group relative" style="position:absolute;right:0;top:0;width:32px;height:32px;opacity:0">'
+    + '<button aria-label="コピー" style="display:block;width:32px;height:32px">'
+    + '<svg width="32" height="32"><path d="M1 1"></path></svg></button></span></p>'));
+  assert.deepEqual(raw.blocks, ['読める無料本文', '続きの段落']);
+  assert.equal(raw.omittedUnits, 0);
+  assert.equal(validateExtraction(raw).status, 'acquired');
+});
 test('クリップされた段落は読取範囲から除外する', async () => {
   const raw = await read('note', note('<p>最初の説明</p><div style="height:20px;overflow:hidden">'
     + '<p style="height:60px">一部だけ表示された文章</p></div>'));

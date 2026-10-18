@@ -109,22 +109,39 @@ export function readPublicDom({ site, boundary }) {
     if (overlays.includes(unit) || !visible(unit)) continue;
     // innerTextに含まれうるopacity:0や部分的なクリップを含む単位は採用しない。
     let problem = displayProblem(unit);
-    if (!problem) for (const element of unit.querySelectorAll('*')) {
-      if (!(element instanceof HTMLElement)) continue;
-      const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden') continue;
-      const rect = element.getBoundingClientRect();
-      // brなどの幅を持たない構造要素は、非表示の本文として数えない。
-      if (rect.width === 0 || rect.height === 0) continue;
-      // Decorative controls (for example Brain's icon-only copy button) may
-      // be transparent without hiding any article text. Only reject a
-      // transparent descendant when it actually contains text.
-      if (Number(style.opacity) === 0) {
-        if (element.textContent.trim()) problem = 'transparent_descendant';
-        else continue;
-      } else if (style.contentVisibility === 'hidden') problem = 'content_visibility_hidden';
-      else problem = displayProblem(element);
-      if (problem) break;
+    if (!problem) {
+      const ignoredDecorativeSubtrees = new Set();
+      for (const element of unit.querySelectorAll('*')) {
+        if (!(element instanceof HTMLElement)) continue;
+        let insideIgnoredDecoration = false;
+        for (let ancestor = element.parentElement; ancestor && ancestor !== unit; ancestor = ancestor.parentElement) {
+          if (ignoredDecorativeSubtrees.has(ancestor)) {
+            insideIgnoredDecoration = true;
+            break;
+          }
+        }
+        if (insideIgnoredDecoration) continue;
+        const style = getComputedStyle(element);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        const rect = element.getBoundingClientRect();
+        // brなどの幅を持たない構造要素は、非表示の本文として数えない。
+        if (rect.width === 0 || rect.height === 0) continue;
+        // Decorative controls (for example Brain's icon-only copy button) may
+        // be transparent without hiding any article text. Only reject a
+        // transparent descendant when it actually contains text.
+        if (Number(style.opacity) === 0) {
+          if (element.textContent.trim()) problem = 'transparent_descendant';
+          else {
+            // A transparent, textless control may contain visible-sized SVG/button
+            // descendants. Ignore that decorative subtree without dropping the
+            // surrounding article paragraph.
+            ignoredDecorativeSubtrees.add(element);
+            continue;
+          }
+        } else if (style.contentVisibility === 'hidden') problem = 'content_visibility_hidden';
+        else problem = displayProblem(element);
+        if (problem) break;
+      }
     }
     if (problem) {
       if (site === 'brain' && problem === 'fade_overlap') {

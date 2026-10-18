@@ -83,7 +83,11 @@ export async function capturePublicImage(page, { site, boundary, ordinal, extrac
             // known sibling overlay inside the same YouTube thumbnail.
             const youtubePlay = element?.tagName === 'IMG' && element.classList.contains('youtube-play')
               && element.parentElement === img.parentElement && img.parentElement.classList.contains('youtube');
-            if (element !== img && !youtubePlay) return null;
+            const brainPlay = element?.closest?.('button[class*="_playButton_"]');
+            const brainVideoPlay = brainPlay?.parentElement === img.parentElement
+              && [...brainPlay.classList].some(name => name.startsWith('_playButton_'))
+              && [...img.parentElement.classList].some(name => name.startsWith('_container_'));
+            if (element !== img && !youtubePlay && !brainVideoPlay) return null;
           }
           return area;
         }, { offset, height, source: before.src, dimensions });
