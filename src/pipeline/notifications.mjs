@@ -31,6 +31,17 @@ export async function enqueueNotification({ id, kind, body, now = new Date(), cw
   });
 }
 
+export async function refreshPendingMorningNotification({ id, body, cwd = process.cwd() }) {
+  if (!/^morning-\d{4}-\d{2}-\d{2}$/.test(id) || typeof body !== 'string' || !body.trim() || body.length > 30_000)
+    throw new Error('INVALID_NOTIFICATION');
+  return withStore(cwd, db => {
+    const result = db.prepare("UPDATE notifications SET body=?,body_sha=? WHERE id=? AND kind='morning' AND status='pending'")
+      .run(body, sha(body), id);
+    const row = db.prepare('SELECT * FROM notifications WHERE id=?').get(id);
+    return { updated: result.changes === 1, notification: row ? view(row) : null };
+  });
+}
+
 // Claim persists until delivery is confirmed from the chat history. Never turn a
 // timeout into proof of delivery, and never automatically resend an uncertain one.
 export async function notificationAction(action = 'peek', { cwd = process.cwd(), now = new Date(), id, claimId,

@@ -42,6 +42,25 @@ test('Lunaへのキューが失敗した日は成功記録を作らず、次の�
   assert.equal(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8').then(() => true, () => false), false);
 });
 
+test('06:10配信前に朝報告を更新し、直前のUSAGE_LIMITと日次トークン累計を含める', async t => {
+  const f = await setup(t), day = '2026-10-20', runtime = join(f.cwd, '.codex-runtime/pipeline');
+  await mkdir(join(runtime, 'morning'), { recursive: true }); await mkdir(join(runtime, 'runs'), { recursive: true });
+  await writeFile(join(runtime, 'morning', `${day}.json`), JSON.stringify({ day, notificationId: `morning-${day}` }));
+  await writeFile(join(runtime, 'morning', `${day}.md`), `記事評価 ${day} 朝の報告\nUSAGE_LIMIT（直近24時間）：発生なし\n保存済み完成評価（キュー全体）：0件\n`);
+  await writeFile(join(runtime, 'runs', '11111111-1111-4111-8111-111111111111.json'), JSON.stringify({ articles: [
+    { evaluationAttempts: [
+      { observedAt: '2026-10-19T19:00:00.000Z', usage: { input_tokens: 2400, output_tokens: 250 } },
+      { observedAt: '2026-10-19T20:59:00.000Z', failureClass: 'USAGE_LIMIT', usage: null },
+    ] },
+  ] }));
+  const id = `morning-${day}`;
+  await enqueueNotification({ cwd: f.cwd, id, kind: 'morning', body: '旧朝報告' });
+  await dispatchPendingNotifications({ ...f, runner: async () => ({ code: 0 }) });
+  const queued = await notificationAction('claim', { cwd: f.cwd });
+  assert.match(queued.delivery[0].body, /2026-10-20 05:59:00 JST/);
+  assert.match(queued.delivery[0].body, /2026-10-20の累計：入力 2,400 \/ 出力 250 tokens/);
+});
+
 test('launchd plistは毎日06:10に待ちを確認しpipelineは23時から6時に動く', () => {
   const notifier = buildNotificationLaunchAgent({ cwd: '/tmp/project', node: '/tmp/node', path: '/tmp:/bin' });
   assert.match(notifier, new RegExp(`<key>Label</key><string>${notificationLaunchdLabel}</string>`));

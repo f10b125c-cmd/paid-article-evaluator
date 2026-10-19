@@ -4,6 +4,7 @@ import { atomicJSON, readJSON, tokyoDay } from '../operations/batches.mjs';
 import { pipelineError } from './evaluate.mjs';
 import { prepareHealthNotifications } from './health.mjs';
 import { notificationAction } from './notifications.mjs';
+import { refreshMorningUsageReport } from './manager.mjs';
 import { runCommand } from './command.mjs';
 
 const dispatchPrompt = '通知キューに未配信または配信確認待ちがあります。通知専用の既存手順に従って確認し、配信してください。あわせて .codex-runtime/pipeline/schedule.json と runs/*.json のメタデータだけを読み、enabledFrom以後の最初の実行について、開始・終了時刻、状態、処理件数、保存・同期件数、工程時間、評価使用量、失敗コードを報告してください。本文・記事ファイル・画像は開かず、取得・読取・評価・保存・同期も実行しないでください。';
@@ -16,6 +17,7 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
   const receiptPath = join(runtime, 'notification-dispatch', `${day}.json`);
   if (await readJSON(receiptPath)) return { status: 'already_queued', day };
 
+  await refreshMorningUsageReport({ cwd, now });
   await prepareHealthNotifications({ cwd, now });
   const queue = await notificationAction('peek', { cwd, now });
   const count = queue.pendingCount + queue.claimed.length;

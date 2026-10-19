@@ -143,6 +143,7 @@ test('利用枠エラーでは次の記事を採点せず理由を残し、通�
   for (let i = 0; i < 4; i++) {
     const result = await runPipeline({ ...f, evaluator: async () => { calls++; throw Error('USAGE_LIMIT'); } });
     assert.equal(result.failure, 'USAGE_LIMIT'); assert.equal(result.articles.length, 1);
+    assert.equal(result.articles[0].evaluationAttempts[0].observedAt, now.toISOString());
   }
   assert.equal(calls, 4); const messages = await notificationAction('claim', { cwd: f.cwd });
   assert.equal(messages.delivery.filter(m => m.kind === 'fatal').length, 1);
@@ -307,6 +308,7 @@ test('評価を再試行した場合、失敗した呼び出しと成功した�
     return f.evaluator(options);
   } });
   assert.equal(result.synced, 1); assert.deepEqual(result.articles[0].evaluationAttempts.map(a => a.usage.input_tokens), [111, 1000]);
+  assert.ok(result.articles[0].evaluationAttempts.every(attempt => attempt.observedAt === now.toISOString()));
 });
 test('死んだPIDのロックを複数プロセスが同時回復しても取得者は1プロセスだけになる', async t => {
   const f = await setup(t), path = join(f.cwd, 'recover.lock');
@@ -440,7 +442,7 @@ test('先頭3件が保留でも、次起動は未試行の記事へ進み、保�
 
 test('32候補を保存した後、SYNCとVERIFYを各1回だけ呼び、全件を照合する', async t => {
   const f = await setup(t, 33); const groups = [];
-  const result = await runPipeline({ ...f, runner: async options => {
+  const result = await runPipeline({ ...f, maxArticles: 32, runner: async options => {
     if (options.args[0].endsWith('/sync-cloudflare.mjs')) {
       assert.equal(f.evaluated.length, 32); groups.push(options.args.slice(1));
     }

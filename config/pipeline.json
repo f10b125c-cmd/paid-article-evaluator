@@ -2,7 +2,7 @@
   "version": 1,
   "model": "gpt-6-luna",
   "codexBinary": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-  "maxArticles": 32,
+  "maxArticles": 41,
   "maxRunMs": 3000000,
   "syncReserveMs": 300000,
   "evaluationTimeoutMs": 600000,

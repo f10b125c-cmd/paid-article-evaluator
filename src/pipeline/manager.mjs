@@ -11,10 +11,11 @@ import { evaluationCompletion } from '../reports/completion.mjs';
 import { buildMorningStatus, formatMorningStatus } from '../../scripts/report-morning-status.mjs';
 import { evaluateStaged, saveEvaluated, loadPipelineConfig, pipelineError } from './evaluate.mjs';
 import { unverifiedIds } from './sync.mjs';
-import { enqueueNotification } from './notifications.mjs';
+import { enqueueNotification, refreshPendingMorningNotification } from './notifications.mjs';
 import { pipelineHealthStatus } from './health.mjs';
 import { closeInterruptedRuns, listInterruptedRuns } from './run-history.mjs';
 import { runCommand } from './command.mjs';
+import { formatUsageLimitSummary, usageLimitSummary } from './usage-report.mjs';
 
 const uuid = /^[a-f0-9-]{36}$/;
 const articleHash = (site, url) => createHash('sha256').update(`${site}\n${url}`).digest('hex');
@@ -131,8 +132,10 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
     now,
   });
   const healthLine = health.issues.length ? `\n\n実行監視：異常\n${health.issues.join('\n')}` : '';
+  const usageSummary = formatUsageLimitSummary(await usageLimitSummary({ runsDir: join(runtime, 'runs'), now }));
   const body = `記事評価 ${day} 朝の報告\n対象バッチ：${date}${batch ? '' : '（未取得）'}\n\n${formatMorningStatus(status)}\n`
     + `${healthLine}\n`
+    + `${usageSummary}\n`
     + `保存済み完成評価（キュー全体）：${complete.length}件／D1内容照合済み：${complete.length - unverified.length}件／未照合：${unverified.length}件\n`
     + '上限到達による終了は中断点です。未評価・未同期は毎時の起動で継続します。';
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -140,6 +143,22 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
   await enqueueNotification({ cwd, now, id: `morning-${day}`, kind: 'morning', body });
   await persist(receipt, { day, batchDate: date, preparedAt: now.toISOString(), notificationId: `morning-${day}` });
   return { status: 'prepared', day };
+}
+
+export async function refreshMorningUsageReport({ cwd, now = new Date() }) {
+  const day = tokyoDay(now), directory = join(cwd, '.codex-runtime/pipeline/morning');
+  if (!await readJSON(join(directory, `${day}.json`))) return { status: 'not_prepared' };
+  const reportPath = join(directory, `${day}.md`);
+  const body = await readFile(reportPath, 'utf8');
+  const startMarker = 'USAGE_LIMIT（直近24時間）', endMarker = '保存済み完成評価（キュー全体）：';
+  const start = body.indexOf(startMarker), end = body.indexOf(endMarker, start);
+  if (start < 0 || end < 0) return { status: 'not_refreshable' };
+  const summary = formatUsageLimitSummary(await usageLimitSummary({ runsDir: join(cwd, '.codex-runtime/pipeline/runs'), now }));
+  const refreshedBody = `${body.slice(0, start)}${summary}\n${body.slice(end)}`;
+  const result = await refreshPendingMorningNotification({ cwd, id: `morning-${day}`, body: refreshedBody.trimEnd() });
+  if (!result.updated) return { status: 'already_prepared', notificationStatus: result.notification?.status ?? 'missing' };
+  await writeFile(reportPath, refreshedBody, { mode: 0o600 });
+  return { status: 'refreshed', day };
 }
 
 export async function runPipeline({ cwd = process.cwd(), once = false, maxArticles, stopAfterSynced,
@@ -391,10 +410,10 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
               try {
                 const result = await evaluator({ stagedPath: join(cwd, '.codex-runtime/staging', hash, 'article.json'),
                   cwd, config, runner: supervised, timeoutMs: Math.min(600_000, deadline - clock()) });
-                if (result.metrics) article.evaluationAttempts.push({ attempt, ...result.metrics });
+                if (result.metrics) article.evaluationAttempts.push({ attempt, ...result.metrics, observedAt: clock().toISOString() });
                 return result;
               } catch (error) {
-                article.evaluationAttempts.push({ attempt, ...(error.metrics ?? {}), failureClass: safeFailure(error) });
+                article.evaluationAttempts.push({ attempt, ...(error.metrics ?? {}), failureClass: safeFailure(error), observedAt: clock().toISOString() });
                 throw error;
               }
             }, { check });
