@@ -61,7 +61,10 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
     // Require both the full notification body and its unique confirmation marker
     // from that actual final answer before recording any notification as sent.
     const afterTurn = await notificationAction('peek', { cwd, now: new Date() });
-    const confirmed = afterTurn.claimed.filter(row => finalAnswer.includes(row.body) && finalAnswer.includes(markerFor(row)));
+    // Codex CLI's JSON stream also carries the completed assistant item. Use
+    // that record alongside -o because some CLI builds serialize -o differently.
+    const completedTurn = `${finalAnswer}\n${result.stdout ?? ''}`;
+    const confirmed = afterTurn.claimed.filter(row => completedTurn.includes(row.body) && completedTurn.includes(markerFor(row)));
     for (const row of confirmed) await notificationAction('sent', { cwd, now: new Date(), id: row.id,
       claimId: row.claimId, bodySha: row.bodySha, confirmedDelivered: true });
     const remaining = await notificationAction('peek', { cwd, now: new Date() });

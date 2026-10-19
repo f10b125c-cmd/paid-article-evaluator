@@ -15,7 +15,7 @@ async function setup(t) {
   return { cwd, config: await loadPipelineConfig(cwd), now: new Date('2026-10-19T21:10:00Z') };
 }
 
-function resumeRunner(f, { omitEvidence = false, answerCapture = value => {} } = {}) {
+function resumeRunner(f, { omitEvidence = false, answerInStdout = false, answerCapture = value => {} } = {}) {
   return async options => {
     assert.equal(options.executable, f.config.codexBinary);
     assert.deepEqual(options.args.slice(0, 3), ['exec', 'resume', '--json']);
@@ -28,8 +28,8 @@ function resumeRunner(f, { omitEvidence = false, answerCapture = value => {} } =
       .map(row => `${row.body}\n<!-- pipeline-notification id=${row.id} claim=${row.claimId} sha256=${row.bodySha} -->`).join('\n\n');
     answerCapture(answer);
     const outputPath = options.args[options.args.indexOf('--output-last-message') + 1];
-    await writeFile(outputPath, answer);
-    return { code: 0, stdout: '', stderr: '', elapsedMs: 3 };
+    await writeFile(outputPath, answerInStdout ? 'CLI final-answer file differs' : answer);
+    return { code: 0, stdout: answerInStdout ? JSON.stringify({ type: 'agentMessage', phase: 'final_answer', text: answer }) : '', stderr: '', elapsedMs: 3 };
   };
 }
 
@@ -68,6 +68,14 @@ test('回答と配信確認コメントが揃わない通知はclaimedのまま�
   assert.equal(result.status, 'unconfirmed'); assert.equal(result.confirmedDeliveredCount, 0);
   const queue = await notificationAction('peek', { cwd: f.cwd });
   assert.equal(queue.claimed.length, 1); assert.equal(queue.claimed[0].id, 'fatal-unconfirmed');
+});
+
+test('Codex CLIのcompleted assistant eventも最終回答の証拠として照合する', async t => {
+  const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'fatal-cli-event', kind: 'fatal', body: 'CLIイベント内の通知' });
+  const result = await dispatchPendingNotifications({ ...f, runner: resumeRunner(f, { answerInStdout: true }) });
+  assert.equal(result.status, 'delivered'); assert.equal(result.confirmedDeliveredCount, 1);
+  const queue = await notificationAction('peek', { cwd: f.cwd });
+  assert.equal(queue.pendingCount, 0); assert.equal(queue.claimed.length, 0);
 });
 
 test('06:10配信前に朝報告を更新し、直前のUSAGE_LIMITと日次トークン累計を含める', async t => {
