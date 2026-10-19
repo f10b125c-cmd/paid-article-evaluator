@@ -2,19 +2,12 @@ import { join } from 'node:path';
 const escape = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 export const launchdLabel = 'jp.article-evaluator.pipeline';
 export const notificationLaunchdLabel = 'jp.article-evaluator.notifications';
-export const pipelineStartHours = [23, 0, 1, 2, 3, 4, 5, 6];
-export function nextStart23(now = new Date()) {
-  const local = new Date(now.getTime() + 9 * 3600_000);
-  const next = Date.parse(`${local.toISOString().slice(0, 10)}T23:00:00+09:00`);
-  return new Date(next > now.getTime() ? next : next + 24 * 3600_000).toISOString();
+export function nextHourlyStart(now = new Date()) {
+  return new Date((Math.floor(now.getTime() / 3_600_000) + 1) * 3_600_000).toISOString();
 }
-export function buildLaunchAgent({ cwd, node, path, hours = null }) {
+export function buildLaunchAgent({ cwd, node, path }) {
   if (!cwd?.startsWith('/') || !node?.startsWith('/') || !path) throw new Error('INVALID_LAUNCHD_PATH');
-  if (hours !== null && (!Array.isArray(hours) || !hours.length || hours.some(hour => !Number.isInteger(hour) || hour < 0 || hour > 23)
-    || new Set(hours).size !== hours.length)) throw new Error('INVALID_LAUNCHD_HOURS');
   const string = text => `<string>${escape(text)}</string>`;
-  const interval = hours === null ? '<dict><key>Minute</key><integer>0</integer></dict>'
-    : `<array>${hours.map(hour => `<dict><key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>0</integer></dict>`).join('')}</array>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -22,7 +15,7 @@ export function buildLaunchAgent({ cwd, node, path, hours = null }) {
 <key>ProgramArguments</key><array>${string(node)}${string(join(cwd, 'scripts/pipeline-run.mjs'))}</array>
 <key>WorkingDirectory</key>${string(cwd)}
 <key>EnvironmentVariables</key><dict><key>PATH</key>${string(path)}</dict>
-<key>StartCalendarInterval</key>${interval}
+<key>StartCalendarInterval</key><dict><key>Minute</key><integer>0</integer></dict>
 <key>RunAtLoad</key><false/><key>KeepAlive</key><false/>
 <key>ThrottleInterval</key><integer>60</integer>
 <key>StandardOutPath</key>${string(join(cwd, '.codex-runtime/pipeline/launchd.stdout.log'))}
@@ -48,18 +41,40 @@ export function buildNotificationLaunchAgent({ cwd, node, path }) {
 </dict></plist>\n`;
 }
 
-// A repeat install of the identical job preserves its original start gate.
-// A different registered definition requires an explicit update, without
-// overwriting the plist of an already-running worker.
-export async function registerLaunchAgent({artifact,destination,uid,runner,read,copy,label=launchdLabel}) {
- const active=await runner({executable:'/bin/launchctl',args:['print',`gui/${uid}/${label}`],timeoutMs:10_000});
+// A repeat install of the identical job preserves its start gate. Replacing a
+// registered plist is explicit in the installer and verifies both bootout and
+// bootstrap results before reporting the new definition as active.
+export async function registerLaunchAgent({artifact,destination,uid,runner,read,copy,write,label=launchdLabel}) {
+ const domain=`gui/${uid}`, target=`${domain}/${label}`;
+ const print=()=>runner({executable:'/bin/launchctl',args:['print',target],timeoutMs:10_000});
+ const missing=output=>output.code===113||/Could not find service|No such process/i.test(`${output.stdout??''}\n${output.stderr??''}`);
+ const active=await print();
+ if(active.code!==0&&!missing(active))throw new Error('LAUNCHD_STATUS_UNAVAILABLE');
+ let previous,updated=false;
  if(active.code===0){
-  let existing;try{existing=await read(destination,'utf8')}catch{throw new Error('LAUNCHD_REGISTERED_DEFINITION_UNCONFIRMED')}
-  if(existing!==await read(artifact,'utf8'))throw new Error('LAUNCHD_ALREADY_REGISTERED_DIFFERENT');
-  return {alreadyRegistered:true};
+  try{previous=await read(destination,'utf8')}catch{throw new Error('LAUNCHD_REGISTERED_DEFINITION_UNCONFIRMED')}
+  if(previous===await read(artifact,'utf8'))return {alreadyRegistered:true};
+  const stopped=await runner({executable:'/bin/launchctl',args:['bootout',target],timeoutMs:15_000});
+  if(stopped.code!==0)throw new Error('LAUNCHD_BOOTOUT_FAILED');
+  const afterStop=await print();
+  if(afterStop.code===0)throw new Error('LAUNCHD_BOOTOUT_UNCONFIRMED');
+  if(!missing(afterStop))throw new Error('LAUNCHD_STATUS_UNAVAILABLE');
+  updated=true;
  }
  await copy(artifact,destination);
- const result=await runner({executable:'/bin/launchctl',args:['bootstrap',`gui/${uid}`,destination],timeoutMs:15_000});
- if(result.code!==0)throw new Error('LAUNCHD_BOOTSTRAP_FAILED');
- return {alreadyRegistered:false};
+ const restore=async()=>{
+  if(!updated||previous===undefined||typeof write!=='function')return;
+  await write(destination,previous);
+  const rollback=await runner({executable:'/bin/launchctl',args:['bootstrap',domain,destination],timeoutMs:15_000});
+  if(rollback.code!==0)throw new Error('LAUNCHD_ROLLBACK_FAILED');
+ };
+ const result=await runner({executable:'/bin/launchctl',args:['bootstrap',domain,destination],timeoutMs:15_000});
+ if(result.code!==0){await restore();throw new Error('LAUNCHD_BOOTSTRAP_FAILED');}
+ const verified=await print();
+ if(verified.code!==0){
+  await runner({executable:'/bin/launchctl',args:['bootout',target],timeoutMs:15_000});
+  await restore();
+  throw new Error('LAUNCHD_REGISTER_VERIFY_FAILED');
+ }
+ return {alreadyRegistered:false,updated};
 }

@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { runCommand } from '../src/pipeline/command.mjs';
 import { atomicJSON } from '../src/operations/batches.mjs';
-import { buildLaunchAgent, launchdLabel, nextStart23, pipelineStartHours, registerLaunchAgent } from '../src/pipeline/launchd.mjs';
+import { buildLaunchAgent, launchdLabel, nextHourlyStart, registerLaunchAgent } from '../src/pipeline/launchd.mjs';
 try {
   if (!/^v24\./.test(process.version) || process.platform !== 'darwin') throw new Error('MACOS_NODE24_REQUIRED');
   const args = process.argv.slice(2);
@@ -18,16 +18,17 @@ try {
   const version = await runCommand({ executable: node, args: ['--version'], timeoutMs: 10_000 });
   if (version.code !== 0 || !/^v24\./.test(version.stdout.trim())) throw new Error('MANAGED_NODE24_UNAVAILABLE');
   const artifact = join(runtime, `${launchdLabel}.plist`);
-  await writeFile(artifact, buildLaunchAgent({ cwd, node, hours: pipelineStartHours,
+  await writeFile(artifact, buildLaunchAgent({ cwd, node,
     path: `${dirname(node)}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` }), { mode: 0o600 });
   const lint = await runCommand({ executable: '/usr/bin/plutil', args: ['-lint', artifact], timeoutMs: 10_000 });
   if (lint.code !== 0) throw new Error('INVALID_LAUNCHD_PLIST');
-  let enabledFrom = nextStart23();
+  let enabledFrom = nextHourlyStart();
   if (args[0] === '--install') {
     const directory = join(homedir(), 'Library/LaunchAgents'), destination = join(directory, `${launchdLabel}.plist`);
     await mkdir(directory, { recursive: true });
     const result = await registerLaunchAgent({ artifact, destination, uid: process.getuid(), runner: runCommand,
-      read: readFile, copy: async (source, target) => { await copyFile(source, target); await chmod(target, 0o600); } });
+      read: readFile, write: async (target, contents) => { await writeFile(target, contents, { mode: 0o600 }); await chmod(target, 0o600); },
+      copy: async (source, target) => { await copyFile(source, target); await chmod(target, 0o600); } });
     if (result.alreadyRegistered) {
       let previous; try { previous = JSON.parse(await readFile(join(runtime, 'schedule.json'), 'utf8')); } catch { /* unconfirmed installation */ }
       if (!Number.isFinite(Date.parse(previous?.enabledFrom))) throw new Error('LAUNCHD_SCHEDULE_UNCONFIRMED');

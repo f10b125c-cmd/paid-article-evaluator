@@ -350,7 +350,12 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       catch (error) { if (fatalCodes.has(safeFailure(error)) || /TIME_LIMIT|RUN_LEASE/.test(safeFailure(error))) throw error;
         run.collectionFailure = safeFailure(error); }
     }
-    await command('PULL', 'pull-review-decisions.mjs');
+    try { await command('PULL', 'pull-review-decisions.mjs'); }
+    catch (error) {
+      const code = safeFailure(error);
+      if (fatalCodes.has(code) || /TIME_LIMIT|RUN_LEASE/.test(code)) throw error;
+      run.pullFailure = code;
+    }
     const priorQueue = await readJSON(join(base, 'discovery/evaluation-queue.json'), { items: [] });
     queue = await refreshedQueue(cwd, clock());
     run.reclassifiedIneligible = queue.items.filter(entry => entry.status === 'ineligible'
@@ -505,7 +510,8 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     try {
       await checkLease();
       if (state) {
-        const repeatedFailure = exitCode ?? run.collectionFailure ?? run.articles.find(article => article.failure)?.failure.code ?? null;
+        const repeatedFailure = exitCode ?? run.collectionFailure ?? run.pullFailure
+          ?? run.articles.find(article => article.failure)?.failure.code ?? null;
         const transition = fatalTransition(state.fatal, repeatedFailure, clock());
         if (transition.notify) await enqueueNotification({ cwd, now: clock(), id: `fatal-${transition.streak.key}`, kind: 'fatal',
           body: `記事評価の処理エラー記録：${repeatedFailure}が${transition.streak.count}起動連続で発生しました。\n初回：${transition.streak.firstAt}\n最終：${clock().toISOString()}\nこの起動の同期成功：${run.articles.filter(article => article.status === 'synced').length}件。\n次の毎時起動で再試行します。記録されたエラーと設定を確認してください。` });

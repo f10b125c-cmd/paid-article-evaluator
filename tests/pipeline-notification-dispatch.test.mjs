@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { dispatchPendingNotifications } from '../src/pipeline/notification-dispatch.mjs';
 import { notificationAction, enqueueNotification } from '../src/pipeline/notifications.mjs';
 import { loadPipelineConfig } from '../src/pipeline/evaluate.mjs';
-import { buildNotificationLaunchAgent, notificationLaunchdLabel, pipelineStartHours, buildLaunchAgent } from '../src/pipeline/launchd.mjs';
+import { buildNotificationLaunchAgent, notificationLaunchdLabel, buildLaunchAgent } from '../src/pipeline/launchd.mjs';
 
 async function setup(t) {
   const cwd = await mkdtemp('/private/tmp/pipeline-notification-dispatch-');
@@ -15,31 +15,59 @@ async function setup(t) {
   return { cwd, config: await loadPipelineConfig(cwd), now: new Date('2026-10-19T21:10:00Z') };
 }
 
+function resumeRunner(f, { omitEvidence = false, answerCapture = value => {} } = {}) {
+  return async options => {
+    assert.equal(options.executable, f.config.codexBinary);
+    assert.deepEqual(options.args.slice(0, 3), ['exec', 'resume', '--json']);
+    assert.equal(options.args.at(-2), f.config.notificationThreadId);
+    assert.equal(options.args[options.args.indexOf('--model') + 1], 'gpt-6-luna');
+    assert.match(options.args.at(-1), /既存の通知専用手順をこの1ターンで実行/);
+    const delivery = await notificationAction('claim', { cwd: f.cwd, now: f.now });
+    const rows = [...delivery.claimed, ...delivery.delivery];
+    const answer = omitEvidence ? '通知を確認しましたが、今回は配信記録を出しません。' : rows
+      .map(row => `${row.body}\n<!-- pipeline-notification id=${row.id} claim=${row.claimId} sha256=${row.bodySha} -->`).join('\n\n');
+    answerCapture(answer);
+    const outputPath = options.args[options.args.indexOf('--output-last-message') + 1];
+    await writeFile(outputPath, answer);
+    return { code: 0, stdout: '', stderr: '', elapsedMs: 3 };
+  };
+}
+
 test('朝のlaunchdは通知待ちがない日はLunaを起動しない', async t => {
   const f = await setup(t); let calls = 0;
   const result = await dispatchPendingNotifications({ ...f, runner: async () => { calls++; return { code: 0 }; } });
   assert.equal(result.status, 'idle'); assert.equal(calls, 0);
 });
 
-test('pendingまたはclaimedがあるときだけ既存Lunaスレッドへ一度キューし、同日重複を防ぐ', async t => {
+test('通知待ちがあれば既存Lunaスレッドをresumeし、実際の最終回答の本文と指紋が一致した通知だけsentにする', async t => {
   const f = await setup(t), message = await enqueueNotification({ cwd: f.cwd, id: 'morning-2026-10-20', kind: 'morning', body: '架空の朝報告' });
   await notificationAction('claim', { cwd: f.cwd, now: f.now });
-  const calls = [], runner = async options => { calls.push(options); return { code: 0, stdout: '', stderr: '', elapsedMs: 3 }; };
-  const first = await dispatchPendingNotifications({ ...f, runner });
-  assert.deepEqual(first, { status: 'queued', day: '2026-10-20', pendingCount: 0, claimedCount: 1 });
-  assert.equal(calls.length, 1); assert.equal(calls[0].executable, f.config.codexBinary);
-  assert.deepEqual(calls[0].args.slice(0, 3), ['queue', '--thread', f.config.notificationThreadId]);
-  assert.match(calls[0].args.at(-1), /runs\/\*\.json のメタデータだけ/);
-  assert.match(calls[0].args.at(-1), /本文・記事ファイル・画像は開かず/);
-  assert.equal((await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8')).includes(message.body), false);
-  assert.equal((await dispatchPendingNotifications({ ...f, runner })).status, 'already_queued');
-  assert.equal(calls.length, 1);
+  let answer = '';
+  const result = await dispatchPendingNotifications({ ...f, runner: resumeRunner(f, { answerCapture: value => { answer = value; } }) });
+  assert.equal(result.status, 'delivered'); assert.equal(result.confirmedDeliveredCount, 1);
+  assert.match(answer, new RegExp(message.body)); assert.match(answer, new RegExp(message.bodySha));
+  const pending = await notificationAction('peek', { cwd: f.cwd });
+  assert.equal(pending.pendingCount, 0); assert.equal(pending.claimed.length, 0);
+  const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8'));
+  assert.equal(receipt.status, 'delivered'); assert.equal(receipt.confirmedDeliveredCount, 1);
+  assert.equal(JSON.stringify(receipt).includes(message.body), false);
 });
 
-test('Lunaへのキューが失敗した日は成功記録を作らず、次の実行で再試行できる', async t => {
+test('resumeが失敗したときは通知をsentにせず、失敗記録を残す', async t => {
   const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'fatal-test', kind: 'fatal', body: '架空のエラー通知' });
-  await assert.rejects(dispatchPendingNotifications({ ...f, runner: async () => ({ code: 1, stderr: 'unavailable' }) }), { code: 'NOTIFICATION_DISPATCH_FAILED' });
-  assert.equal(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8').then(() => true, () => false), false);
+  await assert.rejects(dispatchPendingNotifications({ ...f, runner: async () => ({ code: 1, stderr: 'unavailable' }) }), { code: 'NOTIFICATION_RESUME_FAILED' });
+  const queue = await notificationAction('peek', { cwd: f.cwd });
+  assert.equal(queue.pendingCount, 1); assert.equal(queue.claimed.length, 0);
+  const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8'));
+  assert.equal(receipt.status, 'failed');
+});
+
+test('回答と配信確認コメントが揃わない通知はclaimedのままにする', async t => {
+  const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'fatal-unconfirmed', kind: 'fatal', body: '未確認の通知' });
+  const result = await dispatchPendingNotifications({ ...f, runner: resumeRunner(f, { omitEvidence: true }) });
+  assert.equal(result.status, 'unconfirmed'); assert.equal(result.confirmedDeliveredCount, 0);
+  const queue = await notificationAction('peek', { cwd: f.cwd });
+  assert.equal(queue.claimed.length, 1); assert.equal(queue.claimed[0].id, 'fatal-unconfirmed');
 });
 
 test('06:10配信前に朝報告を更新し、直前のUSAGE_LIMITと日次トークン累計を含める', async t => {
@@ -55,17 +83,17 @@ test('06:10配信前に朝報告を更新し、直前のUSAGE_LIMITと日次ト�
   ] }));
   const id = `morning-${day}`;
   await enqueueNotification({ cwd: f.cwd, id, kind: 'morning', body: '旧朝報告' });
-  await dispatchPendingNotifications({ ...f, runner: async () => ({ code: 0 }) });
-  const queued = await notificationAction('claim', { cwd: f.cwd });
-  assert.match(queued.delivery[0].body, /2026-10-20 05:59:00 JST/);
-  assert.match(queued.delivery[0].body, /2026-10-20の累計：入力 2,400 \/ 出力 250 tokens/);
+  let answer = '';
+  await dispatchPendingNotifications({ ...f, runner: resumeRunner(f, { answerCapture: value => { answer = value; } }) });
+  assert.match(answer, /2026-10-20 05:59:00 JST/);
+  assert.match(answer, /2026-10-20の累計：入力 2,400 \/ 出力 250 tokens/);
 });
 
-test('launchd plistは毎日06:10に待ちを確認しpipelineは23時から6時に動く', () => {
+test('launchd plistは毎日06:10に通知を確認し、pipelineは毎時0分に起動する', () => {
   const notifier = buildNotificationLaunchAgent({ cwd: '/tmp/project', node: '/tmp/node', path: '/tmp:/bin' });
   assert.match(notifier, new RegExp(`<key>Label</key><string>${notificationLaunchdLabel}</string>`));
   assert.match(notifier, /<key>Hour<\/key><integer>6<\/integer><key>Minute<\/key><integer>10<\/integer>/);
-  const pipeline = buildLaunchAgent({ cwd: '/tmp/project', node: '/tmp/node', path: '/tmp:/bin', hours: pipelineStartHours });
-  assert.equal((pipeline.match(/<key>Hour<\/key>/g) ?? []).length, 8);
-  assert.match(pipeline, /<key>Hour<\/key><integer>6<\/integer><key>Minute<\/key><integer>0<\/integer>/);
+  const pipeline = buildLaunchAgent({ cwd: '/tmp/project', node: '/tmp/node', path: '/tmp:/bin' });
+  assert.match(pipeline, /<key>StartCalendarInterval<\/key><dict><key>Minute<\/key><integer>0<\/integer><\/dict>/);
+  assert.equal((pipeline.match(/<key>Hour<\/key>/g) ?? []).length, 0);
 });

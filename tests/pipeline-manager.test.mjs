@@ -15,7 +15,7 @@ import { pipelineInput } from './fixtures/pipeline-input.mjs';
 import { saveCodexReport, recoverReportRevisions, renderEvaluationMarkdown } from '../src/reports/report-store.mjs';
 import { loadSyncRecords, verifyRemoteReports, unverifiedIds } from '../src/pipeline/sync.mjs';
 import { syncRecordPayload } from '../src/cloudflare/sync-sql.mjs';
-import { buildLaunchAgent, nextStart23, pipelineStartHours } from '../src/pipeline/launchd.mjs';
+import { buildLaunchAgent, nextHourlyStart } from '../src/pipeline/launchd.mjs';
 import { runCommand } from '../src/pipeline/command.mjs';
 
 const now = new Date('2026-10-17T14:00:00Z');
@@ -116,12 +116,18 @@ test('排他リース取得後に残ったrunning記録を中断で閉じ、状�
   assert.deepEqual(result.interruptedRuns.map(run => run.runId), [runId]);
   assert.equal((await readJSON(join(f.cwd, '.codex-runtime/pipeline/latest-run.json'))).runId, result.runId);
 });
-test('記事を処理できずに中断しても、最後に現在の候補一覧を同期する', async t => {
-  const f = await setup(t, 1); const runner = async options => options.args[0].endsWith('/pull-review-decisions.mjs')
-    ? { code: 1, stdout: '', stderr: '', elapsedMs: 2 } : f.runner(options);
+test('PULL失敗を記録して候補評価を続け、最後に現在の候補一覧を同期する', async t => {
+  const f = await setup(t, 1); const runner = async options => {
+    if (options.args[0].endsWith('/pull-review-decisions.mjs')) {
+      f.calls.push('pull-review-decisions.mjs'); return { code: 1, stdout: '', stderr: 'D1_COMMAND_FAILED:REMOTE_COMMAND', elapsedMs: 2 };
+    }
+    return f.runner(options);
+  };
   const result = await runPipeline({ ...f, runner });
-  assert.equal(result.failure, 'PULL_FAILED'); assert.equal(result.articles.length, 0);
-  assert.equal(result.syncBatch.status, 'synced'); assert.equal(result.syncBatch.count, 0);
+  assert.equal(result.failure, undefined); assert.equal(result.pullFailure, 'D1_REMOTE_COMMAND');
+  assert.equal(result.articles.length, 1); assert.equal(result.synced, 1);
+  assert.equal(result.syncBatch.status, 'synced'); assert.equal(result.syncBatch.count, 1);
+  assert.equal(f.calls.filter(call => call === 'stage-public-candidate.mjs').length, 1);
   assert.equal(f.calls.filter(call => call === 'sync-cloudflare.mjs').length, 1);
   assert.ok(result.steps.some(step => step.step === 'SYNC'));
 });
@@ -209,14 +215,12 @@ test('D1の4要素の内容指紋を照合し、IDが同じでも本文変更を
   await assert.rejects(verifyRemoteReports({ ids: [id], cwd: f.cwd, execute: async () => [{ ...row, evaluation_md: '改変' }] }), /MISMATCH/);
   assert.deepEqual(await unverifiedIds([id], { _verified: { [id]: 'a'.repeat(64) } }, f.cwd), [id]);
 });
-test('pipelineのlaunchdは23時から翌6時まで毎時0分に起動する', () => {
-  const plist = buildLaunchAgent({ cwd: '/tmp/a&b', node: '/tmp/node', path: '/tmp:/bin', hours: pipelineStartHours });
-  assert.match(plist, /<key>StartCalendarInterval<\/key><array>/);
-  assert.match(plist, /<key>Hour<\/key><integer>23<\/integer><key>Minute<\/key><integer>0<\/integer>/);
-  assert.match(plist, /<key>Hour<\/key><integer>6<\/integer><key>Minute<\/key><integer>0<\/integer>/);
+test('pipelineのlaunchdは毎時0分に起動し、開始日時は次の正時になる', () => {
+  const plist = buildLaunchAgent({ cwd: '/tmp/a&b', node: '/tmp/node', path: '/tmp:/bin' });
+  assert.match(plist, /<key>StartCalendarInterval<\/key><dict><key>Minute<\/key><integer>0<\/integer><\/dict>/);
   assert.match(plist, /a&amp;b/); assert.match(plist, /<key>KeepAlive<\/key><false\/>/);
-  assert.equal(nextStart23(new Date('2026-10-18T13:00Z')), '2026-10-18T14:00:00.000Z');
-  assert.equal(nextStart23(new Date('2026-10-18T14:00:00Z')), '2026-10-19T14:00:00.000Z');
+  assert.equal(nextHourlyStart(new Date('2026-10-20T13:42:12.000Z')), '2026-10-20T14:00:00.000Z');
+  assert.equal(nextHourlyStart(new Date('2026-10-20T14:00:00.000Z')), '2026-10-20T15:00:00.000Z');
 });
 test('開始前の定期起動はモデル・収集・D1に触れず、手動1回だけは検証できる', async t => {
   const f = await setup(t); const result = await runPipeline({ ...f, once: false });
