@@ -62,9 +62,16 @@ export function classifyEvaluationFailure(result) {
   if (/authentication|unauthorized|invalid.api.key|token.*expired|401|not logged in/i.test(text)) return 'AUTHENTICATION';
   return 'EVALUATION_FAILED';
 }
-function assertIdentity(input, expected) {
-  for (const [key, value] of Object.entries(expected)) if (!isDeepStrictEqual(input[key], value))
-    throw pipelineError('EVALUATION_IDENTITY_MISMATCH');
+function restoreIdentity(input, expected) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw pipelineError('EVALUATION_OUTPUT_INVALID');
+  const mismatches = [];
+  for (const [key, value] of Object.entries(expected)) {
+    if (!isDeepStrictEqual(input[key], value)) mismatches.push(key);
+    // These fields come from the staged source and local policy. The model
+    // evaluates content; it is not authoritative for article identity or scope.
+    input[key] = structuredClone(value);
+  }
+  return mismatches;
 }
 export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, runner = runCommand, timeoutMs }) {
   cwd = await realpath(cwd);
@@ -152,7 +159,9 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
     if (events.some(event => /command_execution|mcp_tool_call|web_search|tool_call/.test(`${event.type ?? ''} ${event.item?.type ?? ''}`)))
       throw pipelineError('EVALUATOR_USED_TOOLS');
     const evaluated = JSON.parse(await readFile(output, 'utf8'));
-    assertIdentity(evaluated, identity);
+    metrics.identityMismatches = restoreIdentity(evaluated, identity);
+    await writeFile(output, JSON.stringify(evaluated, null, 2) + '\n', { mode: 0o600 });
+    await writeFile(join(metricsDir, `${identity.id}.json`), JSON.stringify(metrics, null, 2) + '\n', { mode: 0o600 });
     const settings = JSON.parse(await readFile(join(cwd, 'config/project-evaluation.json'), 'utf8'));
     try { validateAndBuildReport(evaluated, settings); }
     catch (error) {

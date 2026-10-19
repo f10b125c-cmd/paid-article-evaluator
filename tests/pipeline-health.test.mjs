@@ -13,10 +13,12 @@ test('3時間の起動記録欠落と6:30の朝集計欠落を独立監視し、
 test('前日以降に起動しておらず、最終活動から3時間以上なら両方を異常通知へ含める',async t=>{
  const f=await setup(t,'2026-10-15T14:00:00Z'),now=new Date('2026-10-18T12:00:00Z');
  await writeFile(join(f.dir,'latest-run.json'),JSON.stringify({startedAt:'2026-10-16T14:00:00Z',endedAt:'2026-10-16T14:10:00Z'}));
+ await mkdir(join(f.dir,'runs'));await writeFile(join(f.dir,'runs','00000000-0000-4000-8000-000000000001.json'),JSON.stringify({runId:'00000000-0000-4000-8000-000000000001',status:'interrupted',startedAt:'2026-10-18T07:00:00Z',endedAt:'2026-10-18T07:02:00Z'}));
  assert.equal((await prepareHealthNotifications({...f,now})).length,2);
  const claimed=await notificationAction('claim',{...f,now});
  const stale=claimed.delivery.find(row=>row.id.startsWith('health-stale-'));
  assert.ok(stale);
  assert.match(stale.body,/前日（2026-10-17）以降/);
  assert.match(stale.body,/3時間以上空いています/);
+ assert.match(stale.body,/前日（2026-10-17）以降に中断した実行記録があります（1件/);
 });

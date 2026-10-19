@@ -2,8 +2,9 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJSON, tokyoDay } from '../operations/batches.mjs';
 import { enqueueNotification } from './notifications.mjs';
+import { listInterruptedRuns } from './run-history.mjs';
 
-export function pipelineHealthStatus({ schedule, latest, now = new Date() }) {
+export function pipelineHealthStatus({ schedule, latest, interruptedRuns = [], now = new Date() }) {
   const enabled = Date.parse(schedule?.enabledFrom);
   if (!Number.isFinite(enabled) || now.getTime() < enabled) return { enabled: false, activity: null, issues: [] };
 
@@ -20,7 +21,17 @@ export function pipelineHealthStatus({ schedule, latest, now = new Date() }) {
     issues.push(`前日（${previousDay}）以降にパイプラインが起動した記録がありません。`);
   if (now.getTime() - activity >= 3 * 3600_000)
     issues.push(`最終実行の記録から3時間以上空いています（最後の活動：${new Date(activity).toISOString()}）。`);
-  return { enabled: true, activity, previousDay, issues };
+  const recentInterruptions = interruptedRuns.filter(run => {
+    const started = Date.parse(run.startedAt);
+    return Number.isFinite(started) && started >= previousDayStart && started <= now.getTime();
+  });
+  if (recentInterruptions.length) {
+    const starts = recentInterruptions.map(run => new Date(run.startedAt).toLocaleString('ja-JP', {
+      timeZone: 'Asia/Tokyo', hour12: false,
+    })).join('、');
+    issues.push(`前日（${previousDay}）以降に中断した実行記録があります（${recentInterruptions.length}件：${starts}）。`);
+  }
+  return { enabled: true, activity, previousDay, interruptedRuns: recentInterruptions, issues };
 }
 
 // Called by the independent notification CLI, so a missing launchd/Node worker
@@ -29,7 +40,9 @@ export async function prepareHealthNotifications({ cwd = process.cwd(), now = ne
   const directory = join(cwd, '.codex-runtime/pipeline');
   const schedule = await readJSON(join(directory, 'schedule.json'));
   const latest = await readJSON(join(directory, 'latest-run.json'));
-  const health = pipelineHealthStatus({ schedule, latest, now });
+  const today = tokyoDay(now), yesterdayStart = Date.parse(`${today}T00:00:00+09:00`) - 24 * 3600_000;
+  const interruptedRuns = await listInterruptedRuns(directory, { from: yesterdayStart, through: now.getTime() });
+  const health = pipelineHealthStatus({ schedule, latest, interruptedRuns, now });
   if (!health.enabled) return [];
 
   const day = tokyoDay(now), notices = [];

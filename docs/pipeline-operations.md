@@ -5,7 +5,7 @@ P3の新方式。評価には `gpt-6-luna` を使い、報告専用チャット�
 ## 起動
 
 - launchdラベル：`jp.article-evaluator.pipeline`。
-- 毎時0分に管理スクリプトを起動。初回の開始日時は `.codex-runtime/pipeline/schedule.json` の `enabledFrom` に保存する。
+- 毎日23:00から翌06:00まで、毎時0分に管理スクリプトを起動。初回の開始日時は `.codex-runtime/pipeline/schedule.json` の `enabledFrom` に保存する。
 - 23時分の取得バッチが未取得なら取得する。取得漏れは次の起動で回復し、不完全な取得バッチは `--repair` する。
 - 取得量は媒体ごと新着50件・人気8件。既存の持ち越しもキューに残す。
 - 新着→持ち越し新着→来歴不明→人気。同枠ではBrain・note・Tipsを交互に処理する。
@@ -23,6 +23,10 @@ P3の新方式。評価には `gpt-6-luna` を使い、報告専用チャット�
 
 stage/evaluate/syncは最大2試行。技術的失敗は理由コードを記録し別の記事を継続する。認証・利用枠・指定モデルのエラーはその起動を止める。保存済みで同期だけが残った記事は、再採点せず同期を再開する。保存工程での中断は、記録済みの評価JSONから再開する。
 
+実行記録が `running` のまま残っていた場合、次の起動で排他リースを取得した後に `interrupted` として終了時刻・経過時間を記録する。前日以降の中断は朝報告と実行監視の異常に含める。保存済み・未同期の記事は既存の同期待ちから回復する。
+
+評価JSONの `id`・記事情報・観測範囲はステージングと設定から作った値を正とし、モデル出力に違いがあれば内容を残さず差分フィールド名だけを記録して正規値へ戻す。
+
 評価対象外にできる技術的理由は、読取の2回確認でHTTP_404（記事削除）またはCOPY_GUARD_SUSPECTED（コピー防止の疑い）が確定した場合だけ。過去の対応する保留記録も移行し、再試行日時を解除する。利用者の不要判断とは区別し、保存済みレポートは削除しない。対象外のみの起動でも一覧を同期する。その他の失敗は評価可能な記事として保留・再試行し、成功率の分母に残す。
 
 読取・評価のその他の技術的保留には再試行日時を保存する。同じ原因の連続失敗は1・2・4・8・16・24時間（以後24時間）の待ち時間を置き、その間は既存順序で次の未試行候補へ進む。候補を不要・完了にはしない。認証・利用枠・モデル設定・リース・staging全体の障害、および保存済みの同期待ちはこの待ち時間の対象にしない。
@@ -34,8 +38,8 @@ stage/evaluate/syncは最大2試行。技術的失敗は理由コードを記録
 - 6時以降の最初の管理起動で朝の集計を1日1回保存する。
 - 同じ処理エラーが3起動連続した場合（記事単位の失敗・取得・D1・staging残留も含む）、通知を1件作る。続いて同じエラーが出ても同じ連続期間では増やさない。
 - 通知CLIは管理処理と独立して、3時間の実行記録欠落と6:30以降の朝集計欠落も監視する。開始前は監視しない。記録欠落から原因までは断定しない。
-- 新しいLunaチャット「新方式・夜間記事評価（Luna）」を毎時10分に通知確認のため起動する。通常は6時10分に朝の報告が届く。Mac・アプリの停止時は再開後に確認する。
-- 通知用のモデル起動は毎時1回（最大24回/日）。通知待ちが空で変化がない場合は報告しない。通知チャットは取得・評価・同期を実行しない。
+- 通知ラベル `jp.article-evaluator.notifications` は毎日06:10に通知キューをスクリプトで確認し、pending/claimedがある場合だけ `codex queue` で既存のLuna報告チャットを起動する。空ならモデルを起動しない。日ごとのキュー記録で重複起動を防ぐ。朝報告は06:00のpipeline起動で作られ、Lunaは `enabledFrom` 後の最初の実行ログからメタデータだけを読んで実測も報告する。
+- 通知用のモデル起動は通常1日1回。通知チャットは取得・評価・同期を実行しない。
 - 通知キューは `notifications.sqlite`。`claim` は配信予約であり送信済みではない。前回のチャットの実際の最終回答に本文と配信記録があることを確認した後、`sent` を記録する。履歴不足・配信不明は自動再送しない。
 
 ## 記録の場所
@@ -44,6 +48,7 @@ stage/evaluate/syncは最大2試行。技術的失敗は理由コードを記録
 
 - `.codex-runtime/pipeline/latest-run.json`：最新実行の工程・記事・所要時間・使用トークン・理由コード。一括同期の正確な時間・対象ID・件数はsyncBatchに記録する。記事行のSYNC/VERIFY時間は一括時間を件数で均等配分した参考値（`syncTimeAllocation: equal_share_of_final_batch`）で、`elapsedMs`にもこの配分値を加える。
 - `.codex-runtime/pipeline/runs/`：実行ごとの履歴。
+- `.codex-runtime/pipeline/notification-dispatch/`：日ごとのLunaへのキュー結果。
 - `.codex-runtime/pipeline/state.json`：保存の中断点・未同期記事・連続エラー。
 - `.codex-runtime/pipeline/morning/`：朝の集計。
 - `.codex-runtime/pipeline/evaluations/`：評価の実測値。再試行の各呼び出しは実行履歴にも残す。
@@ -60,7 +65,8 @@ Nodeの例：`/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtim
 - `node scripts/pipeline-run.mjs --once --max-articles=10 --stop-after-synced=5`：開始時刻を待たず1回だけ実行。指定した最大10候補の範囲で完成評価の保存5件に達したら記事処理を止め、最後にまとめて同期・照合する。本番データへ保存・同期する。
 - `node scripts/pipeline-notifications.mjs peek`：送信待ち確認。配信証拠なしに `sent` を実行しない。
 - `node scripts/install-pipeline-launchd.mjs --dry-run`：設定生成と構文確認。起動予約は登録しない。
+- `node scripts/install-pipeline-notifications-launchd.mjs --dry-run`：06:10の通知確認LaunchAgentを生成・検査する。起動予約は登録しない。
 - 同じ定義の再インストールは開始日時を維持する。登録済みと異なる定義は上書きせず停止する。定義変更は稼働中ワーカーの終了を確認したうえで行う。
-- 起動予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.pipeline`。通知予約はCodexアプリで一時停止する。動作中の記事処理は実行中の管理プロセスの終了まで続く。
+- 起動予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.pipeline`。通知予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.notifications`。動作中の記事処理は実行中の管理プロセスの終了まで続く。
 
 有効なリースや生存プロセスのロックを削除しない。認証情報・OAuth・D1のSecretは自動変更しない。権限や認証を直す必要がある場合は、記録された工程と理由を確認してから対応する。

@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { runCommand } from '../src/pipeline/command.mjs';
 import { atomicJSON } from '../src/operations/batches.mjs';
-import { buildLaunchAgent, launchdLabel, nextStart23, registerLaunchAgent } from '../src/pipeline/launchd.mjs';
+import { buildLaunchAgent, launchdLabel, nextStart23, pipelineStartHours, registerLaunchAgent } from '../src/pipeline/launchd.mjs';
 try {
   if (!/^v24\./.test(process.version) || process.platform !== 'darwin') throw new Error('MACOS_NODE24_REQUIRED');
   const args = process.argv.slice(2);
@@ -18,7 +18,7 @@ try {
   const version = await runCommand({ executable: node, args: ['--version'], timeoutMs: 10_000 });
   if (version.code !== 0 || !/^v24\./.test(version.stdout.trim())) throw new Error('MANAGED_NODE24_UNAVAILABLE');
   const artifact = join(runtime, `${launchdLabel}.plist`);
-  await writeFile(artifact, buildLaunchAgent({ cwd, node,
+  await writeFile(artifact, buildLaunchAgent({ cwd, node, hours: pipelineStartHours,
     path: `${dirname(node)}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` }), { mode: 0o600 });
   const lint = await runCommand({ executable: '/usr/bin/plutil', args: ['-lint', artifact], timeoutMs: 10_000 });
   if (lint.code !== 0) throw new Error('INVALID_LAUNCHD_PLIST');

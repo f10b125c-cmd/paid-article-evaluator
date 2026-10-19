@@ -46,9 +46,13 @@ test('全PNGパートを渡し、入力メタ情報を維持した16軸JSONと�
  const input=JSON.parse(await readFile(result.inputPath));assert.equal(input.source.unreadImageCount,0);assert.equal(Object.values(input.axes).flatMap(g=>Object.keys(g)).length,16);assert.equal(input.purchasedContentRead,false);assert.equal(result.publicComplete,true);
  assert.equal((await readdir(join(f.cwd,'.codex-runtime/incoming'))).length,1);
 });
-test('モデルがURL・価格・範囲・画像未読数などの観測値を変えたら保存へ渡さない',async t=>{
- for(const mutate of [x=>({...x,article:{...x.article,url:'https://note.com/other/n/article'}}),x=>({...x,source:{...x.source,priceJPY:1}})]){
-  const f=await setup(t);await assert.rejects(evaluateStaged({...f,runner:modelRunner(mutate)}),{code:'EVALUATION_IDENTITY_MISMATCH'});assert.deepEqual(await readdir(join(f.cwd,'.codex-runtime/incoming')),[]);
+test('モデルが記事ID・URL・観測範囲を変えても、保存前に取得済みの正規値へ戻し差分項目だけ記録する',async t=>{
+ for(const [mutate,field] of [[x=>({...x,article:{...x.article,url:'https://note.com/other/n/article'}}),'article'],[x=>({...x,source:{...x.source,priceJPY:1}}),'source']]){
+  const f=await setup(t),result=await evaluateStaged({...f,runner:modelRunner(mutate)});
+  const input=JSON.parse(await readFile(result.inputPath));
+  assert.equal(input.article.url,f.staged.url);assert.equal(input.source.priceJPY,1980);
+  assert.deepEqual(result.metrics.identityMismatches,[field]);
+  assert.deepEqual(JSON.parse(await readFile(join(f.cwd,'.codex-runtime/pipeline/evaluations',`${result.id}.json`))).identityMismatches,[field]);
  }
 });
 test('添付できない画像と部分本文を確認済みにせず、曖昧な価格を推測しない',()=>{

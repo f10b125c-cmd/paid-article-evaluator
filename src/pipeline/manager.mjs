@@ -13,6 +13,7 @@ import { evaluateStaged, saveEvaluated, loadPipelineConfig, pipelineError } from
 import { unverifiedIds } from './sync.mjs';
 import { enqueueNotification } from './notifications.mjs';
 import { pipelineHealthStatus } from './health.mjs';
+import { closeInterruptedRuns, listInterruptedRuns } from './run-history.mjs';
 import { runCommand } from './command.mjs';
 
 const uuid = /^[a-f0-9-]{36}$/;
@@ -122,9 +123,11 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
   const manifest = await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {});
   const unverified = await unverifiedIds(complete, manifest, cwd);
   const runtime = join(cwd, '.codex-runtime/pipeline');
+  const yesterdayStart = Date.parse(`${day}T00:00:00+09:00`) - 24 * 3600_000;
   const health = pipelineHealthStatus({
     schedule: await readJSON(join(runtime, 'schedule.json')),
     latest: await readJSON(join(runtime, 'latest-run.json')),
+    interruptedRuns: await listInterruptedRuns(runtime, { from: yesterdayStart, through: now.getTime() }),
     now,
   });
   const healthLine = health.issues.length ? `\n\n実行監視：異常\n${health.issues.join('\n')}` : '';
@@ -277,6 +280,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     state = await readJSON(statePath, { version: 1, pendingSync: {}, ownedRuns: [], active: null, fatal: null });
     if (state.version !== 1 || !state.pendingSync || !Array.isArray(state.ownedRuns)) throw pipelineError('PIPELINE_STATE_INVALID');
     state.deferredSaves ??= {};
+    run.interruptedRuns = await closeInterruptedRuns({ runtimeDir: runtime, now: clock(), currentRunId: runId, persist });
     run.revisionRecovery = await recoverReportRevisions(base, { check: checkLease });
     await prepareMorning({ cwd, now: clock(), persist });
     // A previously evaluated input can be saved again safely. A completed save

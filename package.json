@@ -35,7 +35,9 @@
     "evaluate:staged": "node scripts/evaluate-staged.mjs",
     "pipeline:run": "node scripts/pipeline-run.mjs",
     "pipeline:notifications": "node scripts/pipeline-notifications.mjs",
-    "pipeline:launchd": "node scripts/install-pipeline-launchd.mjs"
+    "pipeline:dispatch-notifications": "node scripts/dispatch-pipeline-notifications.mjs",
+    "pipeline:launchd": "node scripts/install-pipeline-launchd.mjs",
+    "pipeline:notifications-launchd": "node scripts/install-pipeline-notifications-launchd.mjs"
   },
   "devDependencies": {
     "playwright": "1.62.1",
