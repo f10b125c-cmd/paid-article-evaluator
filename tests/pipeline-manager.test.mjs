@@ -9,7 +9,7 @@ import { notificationAction, enqueueNotification } from '../src/pipeline/notific
 import { runLease } from '../src/operations/control.mjs';
 import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
 import { acquireFileLock } from '../src/operations/file-lock.mjs';
-import { atomicJSON, readJSON, dueBatchDate, saveBatch } from '../src/operations/batches.mjs';
+import { atomicJSON, readJSON, dueBatchDate, saveBatch, tokyoDay } from '../src/operations/batches.mjs';
 import { evaluationIdentity, loadPipelineConfig } from '../src/pipeline/evaluate.mjs';
 import { pipelineInput } from './fixtures/pipeline-input.mjs';
 import { saveCodexReport, recoverReportRevisions, renderEvaluationMarkdown } from '../src/reports/report-store.mjs';
@@ -130,6 +130,51 @@ test('PULL失敗を記録して候補評価を続け、最後に現在の候補�
   assert.equal(f.calls.filter(call => call === 'stage-public-candidate.mjs').length, 1);
   assert.equal(f.calls.filter(call => call === 'sync-cloudflare.mjs').length, 1);
   assert.ok(result.steps.some(step => step.step === 'SYNC'));
+});
+test('7〜22時は評価待ち・未同期が空ならrunnerもモデルも起動しない', async t => {
+  const f = await setup(t, 0), daytime = new Date('2026-10-20T02:00:00Z');
+  f.once = false; f.clock = () => daytime;
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-19T00:00:00Z' });
+  const result = await runPipeline(f);
+  assert.equal(result.status, 'skipped'); assert.equal(result.reason, 'DAYTIME_IDLE');
+  assert.equal(result.pendingCount, 0); assert.equal(result.pendingSyncCount, 0);
+  assert.deepEqual(f.calls, []); assert.deepEqual(f.evaluated, []);
+  assert.equal((await runLease('status', { baseDir: join(f.cwd, '.app-data'), now: daytime })).lease, null);
+});
+test('日中にpendingがあれば通常処理して評価・同期する', async t => {
+  const f = await setup(t, 1); f.once = false; f.clock = () => new Date('2026-10-20T02:00:00Z');
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-19T00:00:00Z' });
+  const result = await runPipeline(f);
+  assert.equal(result.articles.filter(article => article.status === 'synced').length, 1);
+  assert.equal(f.evaluated.length, 1); assert.ok(f.calls.includes('pull-review-decisions.mjs'));
+});
+test('日中はpendingSyncだけでも通常処理し、再評価せず同期する', async t => {
+  const f = await setup(t, 1), first = await runPipeline(f), id = first.articles[0].id;
+  f.calls.length = 0; f.once = false; f.clock = () => new Date('2026-10-20T02:00:00Z');
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-19T00:00:00Z' });
+  const statePath = join(f.cwd, '.codex-runtime/pipeline/state.json'), state = await readJSON(statePath);
+  state.pendingSync[id] = { site: sites[0], url: urls[0] + '0' }; await atomicJSON(statePath, state);
+  const result = await runPipeline(f);
+  assert.equal(result.synced, 1); assert.equal(f.evaluated.length, 1);
+  assert.equal(f.calls.filter(call => call === 'stage-public-candidate.mjs').length, 0);
+  assert.ok(f.calls.includes('sync-cloudflare.mjs'));
+});
+test('23時と6時は空キューでも通常処理し、6時起動の最初の工程より前に朝報告を作る', async t => {
+  for (const at of [new Date('2026-10-20T14:00:00Z'), new Date('2026-10-20T21:00:00Z')]) {
+    const f = await setup(t, 0); f.once = false; f.clock = () => at;
+    await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-19T00:00:00Z' });
+    const runner = async options => {
+      if (at.getUTCHours() === 21) {
+        const receipt = await readJSON(join(f.cwd, '.codex-runtime/pipeline/morning', `${tokyoDay(at)}.json`));
+        assert.ok(receipt, '朝報告はCOLLECT/PULL等より先に作成される');
+        assert.ok(Date.parse(receipt.preparedAt) < Date.parse(`${tokyoDay(at)}T06:10:00+09:00`));
+      }
+      return f.runner(options);
+    };
+    const result = await runPipeline({ ...f, runner });
+    assert.ok(f.calls.includes('pull-review-decisions.mjs'));
+    if (at.getUTCHours() === 14) assert.equal(result.reason, undefined);
+  }
 });
 test('記事上限でcheckpointとし、未評価があればfinishしない', async t => {
   const f = await setup(t, 5); const result = await runPipeline({ ...f, maxArticles: 2 });

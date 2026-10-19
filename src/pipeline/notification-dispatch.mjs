@@ -6,7 +6,7 @@ import { acquireFileLock } from '../operations/file-lock.mjs';
 import { pipelineError } from './evaluate.mjs';
 import { prepareHealthNotifications } from './health.mjs';
 import { notificationAction } from './notifications.mjs';
-import { refreshMorningUsageReport } from './manager.mjs';
+import { prepareMorning, refreshMorningUsageReport } from './manager.mjs';
 import { runCommand } from './command.mjs';
 
 const dispatchPrompt = '通知キューに未配信または配信確認待ちがあります。既存の通知専用手順をこの1ターンで実行し、必要な通知を日本語で報告してください。各通知の本文は最終回答にそのまま含め、本文・記事ファイル・画像は開かず、取得・読取・評価・保存・D1同期は行わないでください。今回の最終回答には既存手順で指定された配信確認コメントを付けてください。今回の回答を送信済みにするsent操作は行わないでください。完了した最終回答をこの起動元が照合してからsentにします。あわせて .codex-runtime/pipeline/schedule.json と runs/*.json のメタデータだけを読み、enabledFrom以後の最初の実行について、開始・終了時刻、状態、処理件数、保存・同期件数、工程時間、評価使用量、失敗コードを報告してください。';
@@ -28,6 +28,9 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
   }
   let tempDir;
   try {
+    const schedule = await readJSON(join(runtime, 'schedule.json'));
+    if (Number.isFinite(Date.parse(schedule?.enabledFrom)) && now.getTime() >= Date.parse(schedule.enabledFrom))
+      await prepareMorning({ cwd, now });
     await refreshMorningUsageReport({ cwd, now });
     await prepareHealthNotifications({ cwd, now });
     const queue = await notificationAction('peek', { cwd, now });

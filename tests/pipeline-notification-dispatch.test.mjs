@@ -6,6 +6,7 @@ import { dispatchPendingNotifications } from '../src/pipeline/notification-dispa
 import { notificationAction, enqueueNotification } from '../src/pipeline/notifications.mjs';
 import { loadPipelineConfig } from '../src/pipeline/evaluate.mjs';
 import { buildNotificationLaunchAgent, notificationLaunchdLabel, buildLaunchAgent } from '../src/pipeline/launchd.mjs';
+import { atomicJSON } from '../src/operations/batches.mjs';
 
 async function setup(t) {
   const cwd = await mkdtemp('/private/tmp/pipeline-notification-dispatch-');
@@ -37,6 +38,18 @@ test('朝のlaunchdは通知待ちがない日はLunaを起動しない', async 
   const f = await setup(t); let calls = 0;
   const result = await dispatchPendingNotifications({ ...f, runner: async () => { calls++; return { code: 0 }; } });
   assert.equal(result.status, 'idle'); assert.equal(calls, 0);
+});
+
+test('6:10通知処理は朝報告が未作成なら先に生成してからLunaをresumeする', async t => {
+  const f = await setup(t);
+  await mkdir(join(f.cwd, '.codex-runtime/pipeline'), { recursive: true });
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-19T00:00:00Z' });
+  let answer = '';
+  const result = await dispatchPendingNotifications({ ...f, runner: resumeRunner(f, { answerCapture: value => { answer = value; } }) });
+  assert.equal(result.status, 'delivered'); assert.equal(result.confirmedDeliveredCount, 1);
+  assert.match(answer, /記事評価 2026-10-20 朝の報告/);
+  const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/morning/2026-10-20.json'), 'utf8'));
+  assert.equal(receipt.preparedAt, f.now.toISOString());
 });
 
 test('通知待ちがあれば既存Lunaスレッドをresumeし、実際の最終回答の本文と指紋が一致した通知だけsentにする', async t => {

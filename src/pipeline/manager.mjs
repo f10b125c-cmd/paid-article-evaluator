@@ -174,6 +174,24 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     || clock().getTime() < Date.parse(schedule.enabledFrom))) return { status: 'skipped', reason: 'NOT_ENABLED_YET' };
   const acquired = await runLease('acquire', { owner: config.workerOwner, exclusive: true, baseDir: base, now: clock() });
   if (!acquired.acquired) return { status: 'skipped', reason: 'OTHER_RUN_ACTIVE' };
+  const statePath = join(runtime, 'state.json'), queuePath = join(base, 'discovery/evaluation-queue.json');
+  const localHour = new Date(clock().getTime() + 9 * 3600_000).getUTCHours();
+  if (localHour >= 7 && localHour <= 22) {
+    try {
+      const state = await readJSON(statePath, { pendingSync: {}, active: null, deferredSaves: {} });
+      const queue = await readJSON(queuePath, { items: [] });
+      const pendingCount = (queue.items ?? []).filter(item => ['pending', 'needs_review'].includes(item.status)).length;
+      const pendingSyncCount = Object.keys(state.pendingSync ?? {}).length;
+      const recoveryCount = (state.active ? 1 : 0) + Object.keys(state.deferredSaves ?? {}).length;
+      if (!pendingCount && !pendingSyncCount && !recoveryCount) {
+        await runLease('release', { owner: config.workerOwner, leaseId: acquired.lease.leaseId, baseDir: base, now: clock() });
+        return { status: 'skipped', reason: 'DAYTIME_IDLE', pendingCount, pendingSyncCount };
+      }
+    } catch (error) {
+      await runLease('release', { owner: config.workerOwner, leaseId: acquired.lease.leaseId, baseDir: base, now: clock() }).catch(() => {});
+      throw error;
+    }
+  }
   const runId = randomUUID(), startedAt = clock(), deadline = startedAt.getTime() + config.maxRunMs;
   const workDeadline = deadline - Math.min(config.syncReserveMs ?? 300_000, config.maxRunMs / 10);
   let flushing = false;
@@ -196,7 +214,6 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   const interval = setInterval(heartbeat, config.heartbeatMs);
   const timer = setTimeout(() => controller.abort(), config.maxRunMs);
   const persist = async (path, value) => { await checkLease(); await atomicJSON(path, value); };
-  const statePath = join(runtime, 'state.json');
   let state, queue, exitCode = null;
   const run = { version: 1, runId, startedAt: startedAt.toISOString(), model: config.model, articles: [], steps: [], status: 'running' };
   const selected = new Set();
@@ -300,8 +317,8 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     if (state.version !== 1 || !state.pendingSync || !Array.isArray(state.ownedRuns)) throw pipelineError('PIPELINE_STATE_INVALID');
     state.deferredSaves ??= {};
     run.interruptedRuns = await closeInterruptedRuns({ runtimeDir: runtime, now: clock(), currentRunId: runId, persist });
-    run.revisionRecovery = await recoverReportRevisions(base, { check: checkLease });
     await prepareMorning({ cwd, now: clock(), persist });
+    run.revisionRecovery = await recoverReportRevisions(base, { check: checkLease });
     // A previously evaluated input can be saved again safely. A completed save
     // is detected from actual artifacts, including a crash before its receipt.
     if (!state.active) {
