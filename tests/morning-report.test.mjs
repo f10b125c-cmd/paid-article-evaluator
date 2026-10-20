@@ -106,6 +106,18 @@ test('公開readerの起動・通信・HTTP失敗コードを保留理由へ残�
   }
 });
 
+test('同じ理由で2回続けて保留した記事を、理由別・再挑戦時刻つきで朝の報告に出す',()=>{
+ const status=buildMorningStatus({discovery:discovery([]),queue:queue([
+  {site:'note',url:url('deferred-a'),status:'pending',processingBlocker:{status:'OPEN',source:'execution_error',evidence:'STAGE:TIMEOUT',failureCount:2,retryAfter:'2026-10-16T03:00:00Z'}},
+  {site:'tips',url:'https://tips.jp/u/writer/a/deferred-b',status:'needs_review',processingBlocker:{status:'OPEN',source:'execution_error',evidence:'STAGE:TIMEOUT',failureCount:3,retryAfter:'2026-10-16T04:00:00Z'}},
+  {site:'brain',url:'https://brain-market.com/u/writer/a/deferred-c',status:'pending',processingBlocker:{status:'OPEN',source:'execution_error',evidence:'EVALUATE:PUBLIC_SCOPE_UNCONFIRMED',failureCount:2,retryAfter:'2026-10-16T02:00:00Z'}},
+  {site:'note',url:url('already-due'),status:'pending',processingBlocker:{status:'OPEN',source:'execution_error',evidence:'STAGE:TIMEOUT',failureCount:2,retryAfter:'2026-10-15T20:00:00Z'}}
+ ]),now:'2026-10-15T21:00:00Z'});
+ assert.deepEqual(status.deferredRetries.map(g=>[g.reason,g.count]),[['STAGE:TIMEOUT',2],['EVALUATE:PUBLIC_SCOPE_UNCONFIRMED',1]]);
+ assert.match(formatMorningStatus(status),/同じ理由で後回し・自動再挑戦待ち：3件/);
+ assert.match(formatMorningStatus(status),/次回再挑戦：2026-10-16 11:00 JST以降/);
+});
+
 test('成功した評価に古い停止理由が残っていても保留理由には使わない', () => {
   const status = buildMorningStatus({ discovery: discovery(['done']), queue: queue([
     { site: 'note', url: url('done'), reportId: 'done', status: 'evaluated', processingBlocker: {

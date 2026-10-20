@@ -27,7 +27,8 @@ function holdingReason(entry, saved, url) {
     && typeof blocker.observedAt === 'string' && blocker.observedAt.trim()
     && Number.isFinite(new Date(blocker.observedAt).getTime()))
     return { key: blocker.code, label: known[0], next: known[1], at: blocker.observedAt,
-      codes: /^[A-Z][A-Z0-9_]+:[A-Z][A-Z0-9_]+$/.test(blocker.evidence) ? [blocker.evidence] : [] };
+      codes: [...(/^[A-Z][A-Z0-9_]+:[A-Z][A-Z0-9_]+$/.test(blocker.evidence) ? [blocker.evidence] : []),
+        ...(typeof blocker.readerStage === 'string' && /^[a-z_]{1,40}$/.test(blocker.readerStage) ? [blocker.readerStage] : [])] };
   const report = saved?.report;
   if (saved?.revisionInProgress)
     return { key: 'revision', label: '評価の完成版への更新中（要確定確認）', next: '更新処理と旧版退避を確認し、確定後に再集計' };
@@ -63,6 +64,21 @@ function summarizeReasons(entries, reportStates) {
       && (!group.at || new Date(reason.at) > new Date(group.at))) group.at = reason.at;
     group.codes = [...new Set([...group.codes, ...(reason.codes ?? [])])];
     groups.set(reason.key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count);
+}
+
+function summarizeDeferredRetries(queue, now) {
+  const groups = new Map(), nowMs = new Date(now).getTime();
+  for (const entry of queue.items ?? []) {
+    const blocker = entry.processingBlocker;
+    const retryAt = Date.parse(blocker?.retryAfter);
+    if (!['pending', 'needs_review'].includes(entry.status) || blocker?.status !== 'OPEN'
+      || !Number.isSafeInteger(blocker.failureCount) || blocker.failureCount < 2 || !Number.isFinite(retryAt) || retryAt <= nowMs) continue;
+    const reason = /^[A-Z][A-Z0-9_]+:[A-Z][A-Z0-9_]+$/.test(blocker.evidence ?? '') ? blocker.evidence : '原因未記録';
+    const group = groups.get(reason) ?? { reason, count: 0, nextAt: blocker.retryAfter };
+    group.count++; if (retryAt < Date.parse(group.nextAt)) group.nextAt = blocker.retryAfter;
+    groups.set(reason, group);
   }
   return [...groups.values()].sort((a, b) => b.count - a.count);
 }
@@ -122,7 +138,7 @@ export function buildMorningStatus({ discovery, queue, reportStates = new Map(),
     summarizeReasons((queue.items ?? []).filter(item => item.site === site && ['pending', 'needs_review'].includes(item.status)
       && !allCurrent.has(item.url)), reportStates)]));
   return { collectedAt: discovery.observedAt, observedAt: new Date(now).toISOString(), rows, warnings, overlap, carryover,
-    holdReasons, carryoverReasons };
+    holdReasons, carryoverReasons, deferredRetries: summarizeDeferredRetries(queue, now) };
 }
 
 function jst(value) {
@@ -173,6 +189,11 @@ export function formatMorningStatus(status) {
   for (const [site, label] of Object.entries(sites))
     if (status.carryoverReasons[site].length)
       text.push(`- ${label}の持ち越し理由：${reasonText(status.carryoverReasons[site])}。次の対応：${nextText(status.carryoverReasons[site])}`);
+  if (status.deferredRetries?.length) {
+    const total = status.deferredRetries.reduce((sum, group) => sum + group.count, 0);
+    text.push('', `同じ理由で後回し・自動再挑戦待ち：${total}件（${status.deferredRetries.map(group => `${group.reason} ${group.count}件`).join('／')}）`,
+      `次回再挑戦：${jst(status.deferredRetries.map(group => group.nextAt).sort()[0])} JST以降`);
+  }
   if (status.overlap) text.push('', `新着・人気の重複${status.overlap}件は両枠に計上（評価はURLごとに1回）。`);
   if (status.warnings.length) text.push('', '要確認：', ...status.warnings.map(warning => `- ${warning}`));
   return text.join('\n') + '\n';

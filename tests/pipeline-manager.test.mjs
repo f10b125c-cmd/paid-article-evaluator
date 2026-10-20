@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm, readdir } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { runPipeline, retryStep, fatalTransition, cleanOwnedStages, prepareMorning, collectionIncomplete, commandFailure, retryDue, technicalRetry } from '../src/pipeline/manager.mjs';
+import { runPipeline, retryStep, fatalTransition, cleanOwnedStages, prepareMorning, collectionIncomplete, commandFailure, retryDue, technicalRetry, estimateNextArticleReserveMs, estimateSyncReserveMs, repeatedFailureRetryAfter } from '../src/pipeline/manager.mjs';
 import { notificationAction, enqueueNotification } from '../src/pipeline/notifications.mjs';
 import { runLease } from '../src/operations/control.mjs';
 import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
@@ -471,13 +471,54 @@ test('保存の再開時に古い評価JSONと判明した場合も破棄し、�
 test('読取・評価の技術的保留は1/2/4/8/16/24時間で再試行し、認証・利用枠・同期は次起動のまま',()=>{
  let previous;const hours=[];
  for(let i=0;i<7;i++){const next=technicalRetry(previous,{step:'STAGE',code:'HTTP_404',now});hours.push((Date.parse(next.retryAfter)-now)/3600000);previous={...next,status:'OPEN',evidence:'STAGE:HTTP_404'};}
- assert.deepEqual(hours,[1,2,4,8,16,24,24]);
+ assert.deepEqual(hours,[1,6,12,24,24,24,24]);
  const entry={processingBlocker:previous};assert.equal(retryDue(entry,now),false);assert.equal(retryDue(entry,new Date(previous.retryAfter)),true);
  assert.equal(retryDue({processingBlocker:{status:'OPEN',retryAfter:'invalid'}},now),true);
  assert.equal(retryDue({processingBlocker:{...previous,status:'RESOLVED'}},now),true);
  for(const [step,code] of [['EVALUATE','AUTHENTICATION'],['EVALUATE','USAGE_LIMIT'],['EVALUATE','MODEL_UNAVAILABLE'],['STAGE','STAGING_CAPACITY'],['SYNC','SYNC_FAILED'],['STAGE','RUN_LEASE_NOT_OWNED']])
   assert.deepEqual(technicalRetry(previous,{step,code,now}),{});
  assert.equal(technicalRetry(previous,{step:'EVALUATE',code:'PUBLIC_IMAGES_UNCONFIRMED',now}).failureCount,1);
+});
+test('同じ理由が続いた記事を6時間後回しにし、失敗した26件同期から安全余裕を見積もる',async t=>{
+ assert.equal(estimateNextArticleReserveMs([10_000,90_000,340_000]),300_000);
+ assert.equal(estimateNextArticleReserveMs([10_000,45_000]),45_000);
+ assert.equal(estimateSyncReserveMs(26,[{count:26,elapsedMs:293_547,timeLimited:true}],300_000),Math.ceil(293_547/26*2*26+30_000));
+ const f=await setup(t,1),runs=join(f.cwd,'.codex-runtime/pipeline/runs');await mkdir(runs,{recursive:true});
+ await atomicJSON(join(runs,`${randomUUID()}.json`),{startedAt:'2026-10-16T00:00:00Z',articles:[],syncBatch:{ids:Array(26).fill('x'),elapsedMs:293_547,failure:'PIPELINE_TIME_LIMIT'}});
+ const result=await runPipeline(f);
+ assert.equal(result.synced,1);assert.ok(result.syncBatch.reservedMs>=52_000);
+ assert.ok(result.syncBatch.remainingBudgetMs>result.syncBatch.reservedMs);
+});
+test('すでに2回続けて保留中の記事も最終失敗から6時間後へ再挑戦を延ばす',()=>{
+ const blocker={status:'OPEN',evidence:'STAGE:TIMEOUT',failureCount:2,observedAt:new Date(now.getTime()-30*60_000).toISOString(),retryAfter:new Date(now.getTime()+30*60_000).toISOString()};
+ const retryAfter=repeatedFailureRetryAfter(blocker);
+ assert.equal(Date.parse(retryAfter),now.getTime()+5.5*3600_000);
+ assert.equal(repeatedFailureRetryAfter({...blocker,retryAfter:new Date(now.getTime()+7*3600_000).toISOString()}),null);
+ assert.equal(repeatedFailureRetryAfter({...blocker,failureCount:1}),null);
+ assert.equal(retryDue({processingBlocker:{...blocker,retryAfter}},new Date(now.getTime()+6*3600_000)),true);
+});
+test('既存の繰返し保留は次の起動で後回しにし、期限後は自動で再挑戦する',async t=>{
+ const f=await setup(t,1),queuePath=join(f.cwd,'.app-data/discovery/evaluation-queue.json'),queue=await readJSON(queuePath);
+ queue.items[0].processingBlocker={status:'OPEN',source:'execution_error',evidence:'STAGE:TIMEOUT',failureCount:2,
+  observedAt:new Date(now.getTime()-30*60_000).toISOString(),retryAfter:new Date(now.getTime()+30*60_000).toISOString()};
+ await atomicJSON(queuePath,queue);
+ const deferred=await runPipeline(f),saved=await readJSON(queuePath);
+ assert.equal(deferred.articles.length,0);
+ assert.equal(f.calls.filter(call=>call==='stage-public-candidate.mjs').length,0);
+ assert.equal(saved.items[0].processingBlocker.retryAfter,new Date(now.getTime()+5.5*3600_000).toISOString());
+ f.clock=()=>new Date(now.getTime()+6*3600_000);
+ const retried=await runPipeline(f);
+ assert.equal(f.calls.filter(call=>call==='stage-public-candidate.mjs').length,1);assert.equal(retried.synced,1);
+});
+test('STAGEのTIMEOUTは読取段階を記録して同じ起動で再読取しない',async t=>{
+ const f=await setup(t,1);let attempts=0;
+ const result=await runPipeline({...f,runner:async options=>options.args[0].endsWith('/stage-public-candidate.mjs')
+  ?(attempts++,{code:1,stdout:'',stderr:JSON.stringify({reason:{code:'TIMEOUT',stage:'boundary_wait'}}),elapsedMs:1})
+  :f.runner(options)});
+ assert.equal(attempts,1);assert.equal(result.articles[0].failure.code,'TIMEOUT');
+ assert.equal(result.articles[0].failure.readerStage,'boundary_wait');
+ const entry=(await readJSON(join(f.cwd,'.app-data/discovery/evaluation-queue.json'))).items[0];
+ assert.equal(entry.processingBlocker.readerStage,'boundary_wait');
 });
 test('先頭3件が保留でも、次起動は未試行の記事へ進み、保留記事を不要判断や完了にしない',async t=>{
  const f=await setup(t,6);const blocked=new Set(f.items.slice(0,3).map(item=>item.url));
@@ -573,10 +614,10 @@ test('処理途中で同期予約時間を迎えた子工程を止め、先に�
   const f = await setup(t, 3); f.config.maxRunMs = 10_000; f.config.syncReserveMs = 1_000;
   let elapsed = 0, stages = 0;
   const result = await runPipeline({ ...f, clock: () => new Date(now.getTime() + elapsed),
-    saver: async options => { const saved = await f.saver(options); elapsed = 8_900; return saved; },
+    saver: async options => { const saved = await f.saver(options); elapsed = 7_500; return saved; },
     runner: async options => {
       if (options.args[0].endsWith('/stage-public-candidate.mjs') && ++stages === 2) {
-        assert.equal(options.timeoutMs, 100); elapsed = 9_000;
+        assert.equal(options.timeoutMs, 1_500); elapsed = 8_900;
         return { code: null, stdout: '', stderr: '', timedOut: true, elapsedMs: 100 };
       }
       return f.runner(options);

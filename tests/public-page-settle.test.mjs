@@ -21,6 +21,16 @@ test('購入境界が安定して確認できなければ期限で停止する',
   let time=0;
   await assert.rejects(settlePublicPage({evaluate:async()=>({status:'needs_confirmation'})},{clock:()=>time,pause:async ms=>{time+=ms},timeoutMs:600}),/BODY_OR_BOUNDARY_UNCONFIRMED/);
 });
+test('120スクロールを超える長い公開記事も購入境界まで撮影準備する', async () => {
+ let scrolls=0;
+ const page={evaluate:async(fn,arg)=>{
+   if(fn===readPublicDom)return extracted(['公開範囲']);
+   if(String(fn).includes('requestAnimationFrame'))return undefined;
+   scrolls++;return arg.index>=149;
+ }};
+ await warmPublicPage(page,{site:'brain',boundary:'購入境界'});
+ assert.equal(scrolls,150);
+});
 test('Tipsの通常スクロールで遅延画像を表示し、購入境界後を採用しない',async t=>{
   const browser=await loadPlaywright().chromium.launch({headless:true});t.after(()=>browser.close());const page=await browser.newPage();
   const boundary='この続きを見るには記事の購入が必要です';

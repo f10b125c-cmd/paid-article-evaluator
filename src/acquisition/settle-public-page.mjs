@@ -23,7 +23,7 @@ export async function settlePublicPage(page, { site, boundary, timeoutMs = 25_00
 
 // Trigger lazy rendering by scrolling only the already-confirmed public region.
 // The purchase heading is measured again on every step; nothing below it is read.
-export async function warmPublicPage(page, { site, boundary, maxSteps = 120 } = {}) {
+export async function warmPublicPage(page, { site, boundary, maxSteps = 240 } = {}) {
   for (let index = 0; index < maxSteps; index++) {
     const scope = await page.evaluate(readPublicDom, { site, boundary });
     if (scope.status !== 'extracted') throw new Error(scope.code);

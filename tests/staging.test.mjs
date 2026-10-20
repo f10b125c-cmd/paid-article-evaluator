@@ -114,10 +114,10 @@ test('reader失敗・上限超過でも一時PNGを除去し、本文を含ま�
   const result = await stagePublicCandidate({ site: 'note', url: 'https://note.com/test/n/article', root,
     reader: async options => {
       await reader(options);
-      throw Object.assign(new Error('本文などの内部メッセージ'), { code: 'READER_TIMEOUT' });
+      throw Object.assign(new Error('本文などの内部メッセージ'), { code: 'TIMEOUT', stage: 'boundary_wait' });
     } });
   assert.equal(result.status, 'failed');
-  assert.equal(result.reason.code, 'READER_TIMEOUT');
+  assert.equal(result.reason.code, 'TIMEOUT'); assert.equal(result.reason.stage, 'boundary_wait');
   assert.deepEqual(await readdir(dirname(result.path)), ['failure.json']);
   assert.equal((await readFile(result.path, 'utf8')).includes('内部メッセージ'), false);
   assert.deepEqual(await readdir(root), [result.articleId]);

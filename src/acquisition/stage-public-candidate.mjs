@@ -9,6 +9,8 @@ const hosts = { brain: 'brain-market.com', note: 'note.com', tips: 'tips.jp' };
 const readerScript = fileURLToPath(new URL('../../scripts/read-public-candidate.mjs', import.meta.url));
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const fail = code => Object.assign(new Error(code), { code });
+const readerStages = new Set(['browser_launch', 'context_setup', 'navigation', 'body_wait', 'boundary_wait',
+  'scope_validation', 'image_capture', 'visible_scope_capture']);
 
 function readPublic({ site, url, temporaryDirectory }) {
   const result = spawnSync(process.execPath, [readerScript, site, url, '--capture-all-images',
@@ -118,7 +120,7 @@ export async function stagePublicCandidate({ site, url: inputUrl, root = resolve
       await rm(work, { recursive: true, force: true });
       await mkdir(work, { mode: 0o700 });
       const failure = { status: 'failed', articleId, site, url: url.href, observedAt: new Date().toISOString(),
-        reason: { code: error.code ?? 'STAGE_FAILED', ...(error.stage ? { stage: error.stage } : {}) },
+        reason: { code: error.code ?? 'STAGE_FAILED', ...(readerStages.has(error.stage) ? { stage: error.stage } : {}) },
         ...(pipelineRunId ? { pipelineRunId } : {}) };
       await writeFile(join(work, 'failure.json'), `${JSON.stringify(failure, null, 2)}\n`, { mode: 0o600 });
       await publish(work, destination);
