@@ -4,7 +4,7 @@
   "codexBinary": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
   "maxArticles": 41,
   "maxRunMs": 3000000,
-  "syncReserveMs": 300000,
+  "syncReserveMs": 180000,
   "evaluationTimeoutMs": 600000,
   "attemptsPerStep": 2,
   "maxStagedArticles": 1,

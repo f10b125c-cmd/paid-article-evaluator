@@ -541,10 +541,14 @@ test('読取・評価の技術的保留は1/2/4/8/16/24時間で再試行し、�
  assert.equal(technicalRetry(null,{step:'RUN',code:'PROCESS_INTERRUPTED',now}).failureCount,1);
  assert.deepEqual(technicalRetry(null,{step:'RUN',code:'OTHER',now}),{});
 });
-test('同じ理由が続いた記事を6時間後回しにし、失敗した26件同期から安全余裕を見積もる',async t=>{
+test('同じ理由が続いた記事を6時間後回しにし、少数件・未完了バッチの外れ値を除いて同期予約を上限内で見積もる',async t=>{
  assert.equal(estimateNextArticleReserveMs([10_000,90_000,340_000]),300_000);
  assert.equal(estimateNextArticleReserveMs([10_000,45_000]),45_000);
- assert.equal(estimateSyncReserveMs(26,[{count:26,elapsedMs:293_547,timeLimited:true}],300_000),Math.ceil(293_547/26*2*26+30_000));
+ const samples=[{count:1,elapsedMs:110_945},{count:41,elapsedMs:184_040},{count:10,elapsedMs:67_159},
+  {count:26,elapsedMs:293_547,timeLimited:true}];
+ assert.equal(estimateSyncReserveMs(12,samples,180_000,300_000),180_000);
+ assert.equal(estimateSyncReserveMs(41,samples,180_000,300_000),300_000);
+ assert.equal(estimateSyncReserveMs(26,[{count:26,elapsedMs:293_547,timeLimited:true}],300_000),300_000);
  const f=await setup(t,1),runs=join(f.cwd,'.codex-runtime/pipeline/runs');await mkdir(runs,{recursive:true});
  await atomicJSON(join(runs,`${randomUUID()}.json`),{startedAt:'2026-10-16T00:00:00Z',articles:[],syncBatch:{ids:Array(26).fill('x'),elapsedMs:293_547,failure:'PIPELINE_TIME_LIMIT'}});
  const result=await runPipeline(f);

@@ -22,7 +22,8 @@ const articleHash = (site, url) => createHash('sha256').update(`${site}\n${url}`
 const fatalCodes = new Set(['USAGE_LIMIT', 'AUTHENTICATION', 'MODEL_UNAVAILABLE']);
 const staleSaveInputs = new Set(['REVISION_MUST_COMPLETE_PUBLIC_READING', 'REPORT_REVISION_STALE']);
 const maxArticleLookaheadMs = 300_000;
-const syncSafetyFactor = 2;
+const minimumSyncRateSampleCount = 5;
+const syncSafetyFactor = 1.5;
 const syncCommandOverheadMs = 30_000;
 export const collectionIncomplete = batch => !batch || ['brain', 'note', 'tips'].some(site => ['new', 'popular']
   .some(kind => !['target_reached', 'disabled'].includes(batch.coverage?.[`${site}_${kind}`]?.status)));
@@ -99,14 +100,23 @@ export function estimateNextArticleReserveMs(recentDurations = []) {
   const recent = recentDurations.filter(value => Number.isFinite(value) && value > 0).slice(-3);
   return recent.length ? Math.min(maxArticleLookaheadMs, Math.max(...recent)) : maxArticleLookaheadMs;
 }
-export function estimateSyncReserveMs(count, samples = [], minimumMs = 300_000) {
-  if (!Number.isSafeInteger(count) || count < 0 || !Number.isFinite(minimumMs) || minimumMs < 1)
+export function estimateSyncReserveMs(count, samples = [], minimumMs = 180_000, maximumMs = 600_000) {
+  if (!Number.isSafeInteger(count) || count < 0 || !Number.isFinite(minimumMs) || minimumMs < 1
+    || !Number.isFinite(maximumMs) || maximumMs < minimumMs)
     throw pipelineError('INVALID_SYNC_RESERVE_INPUT');
+  // Single-item batches contain fixed command/network delay and are not a good
+  // per-article rate. Timed-out batches are incomplete measurements. Use the
+  // median rate from completed multi-item batches, then cap the reserve so the
+  // pipeline always leaves room for new work and the final sync.
   const rates = samples.filter(sample => Number.isFinite(sample.elapsedMs) && sample.elapsedMs > 0
-    && Number.isSafeInteger(sample.count) && sample.count > 0).map(sample =>
-    (sample.elapsedMs / sample.count) * (sample.timeLimited ? syncSafetyFactor : 1.5));
-  const projected = rates.length ? Math.ceil(Math.max(...rates) * count + syncCommandOverheadMs) : minimumMs;
-  return Math.max(minimumMs, projected);
+    && Number.isSafeInteger(sample.count) && sample.count >= minimumSyncRateSampleCount && !sample.timeLimited)
+    .map(sample => sample.elapsedMs / sample.count).sort((a, b) => a - b);
+  const middle = Math.floor(rates.length / 2);
+  const medianRate = rates.length ? rates.length % 2
+    ? rates[middle] : (rates[middle - 1] + rates[middle]) / 2 : null;
+  const projected = medianRate === null ? minimumMs
+    : Math.ceil(medianRate * syncSafetyFactor * count + syncCommandOverheadMs);
+  return Math.min(maximumMs, Math.max(minimumMs, projected));
 }
 async function recentTimingHistory(runtimeDir) {
   const names = await readdir(join(runtimeDir, 'runs')).catch(error => {
@@ -122,7 +132,7 @@ async function recentTimingHistory(runtimeDir) {
       const steps = ['stageMs', 'evaluateMs', 'saveMs'].map(key => article.steps?.[key]).filter(value => Number.isFinite(value) && value > 0);
       return steps.length ? steps.reduce((sum, value) => sum + value, 0) : article.elapsedMs;
     }).filter(value => Number.isFinite(value) && value > 0));
-  const syncSamples = runs.map(run => run.syncBatch).filter(batch => batch
+  const syncSamples = runs.map(run => run.syncBatch).filter(batch => batch?.status === 'synced' && !batch.failure
     && Number.isSafeInteger(batch.count ?? batch.ids?.length) && (batch.count ?? batch.ids?.length) > 0
     && Number.isFinite(batch.elapsedMs) && batch.elapsedMs > 0)
     .map(batch => ({ count: batch.count ?? batch.ids.length, elapsedMs: batch.elapsedMs,
@@ -259,7 +269,8 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   }
   const runId = randomUUID(), startedAt = clock(), deadline = startedAt.getTime() + config.maxRunMs;
   let flushing = false, articleInProgress = false, timingHistory = { articleDurations: [], syncSamples: [] };
-  const reserveFloorMs = Math.min(config.syncReserveMs ?? 300_000, config.maxRunMs / 10);
+  const syncReserveMaxMs = Math.max(1, Math.floor(config.maxRunMs / 10));
+  const reserveFloorMs = Math.min(config.syncReserveMs ?? 180_000, syncReserveMaxMs);
   const articleLookaheadMs = Math.min(maxArticleLookaheadMs, Math.max(1, config.maxRunMs / 10));
   const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
     ARTICLE_CAPTURE_PUBLIC_SCOPE: '1',
@@ -285,7 +296,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   const selected = new Set();
   const workDeadline = () => {
     const syncCount = Object.keys(state?.pendingSync ?? {}).length + 1;
-    const syncReserve = estimateSyncReserveMs(syncCount, timingHistory.syncSamples, reserveFloorMs);
+    const syncReserve = estimateSyncReserveMs(syncCount, timingHistory.syncSamples, reserveFloorMs, syncReserveMaxMs);
     const recentArticles = [...timingHistory.articleDurations, ...run.articles.filter(article => !article.resumedSync)
       .map(article => ['stageMs', 'evaluateMs', 'saveMs'].map(key => article.steps?.[key])
         .filter(value => Number.isFinite(value) && value > 0).reduce((sum, value) => sum + value, 0))];
@@ -341,7 +352,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     }
     run.syncBatch = { ids, count: ids.length, startedAt: clock().toISOString(),
       remainingBudgetMs: deadline - clock().getTime(), status: 'running' };
-    run.syncBatch.reservedMs = estimateSyncReserveMs(ids.length, timingHistory.syncSamples, reserveFloorMs); await log();
+    run.syncBatch.reservedMs = estimateSyncReserveMs(ids.length, timingHistory.syncSamples, reserveFloorMs, syncReserveMaxMs); await log();
     const start = clock();
     const firstStep = run.steps.length;
     const recordPhaseTimes = () => {
