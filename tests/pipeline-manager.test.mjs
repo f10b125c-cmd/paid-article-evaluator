@@ -17,6 +17,8 @@ import { loadSyncRecords, verifyRemoteReports, unverifiedIds } from '../src/pipe
 import { syncRecordPayload } from '../src/cloudflare/sync-sql.mjs';
 import { buildLaunchAgent, nextHourlyStart } from '../src/pipeline/launchd.mjs';
 import { runCommand } from '../src/pipeline/command.mjs';
+import childProcess from 'node:child_process';
+import { trackDetachedProcessGroups } from '../src/acquisition/detached-process-groups.mjs';
 
 const now = new Date('2026-10-17T14:00:00Z');
 const sites = ['brain', 'note', 'tips'];
@@ -115,6 +117,34 @@ test('排他リース取得後に残ったrunning記録を中断で閉じ、状�
   assert.equal(saved.endedAt, now.toISOString()); assert.equal(saved.elapsedMs, 60_000);
   assert.deepEqual(result.interruptedRuns.map(run => run.runId), [runId]);
   assert.equal((await readJSON(join(f.cwd, '.codex-runtime/pipeline/latest-run.json'))).runId, result.runId);
+});
+test('中断したactive記事は理由付き保留になり、2回連続なら6時間後回しで他記事を処理する', async t => {
+  const f = await setup(t, 2), target = f.items[0].url, runs = join(f.cwd, '.codex-runtime/pipeline/runs');
+  await mkdir(runs, { recursive: true });
+  const firstId = randomUUID(), activeId = randomUUID();
+  const first = { version: 1, runId: firstId, startedAt: new Date(now.getTime() - 180_000).toISOString(),
+    status: 'interrupted', articles: [{ site: 'brain', url: target, startedAt: new Date(now.getTime() - 170_000).toISOString(), steps: {} }] };
+  const active = { version: 1, runId: activeId, startedAt: new Date(now.getTime() - 60_000).toISOString(),
+    status: 'running', articles: [{ site: 'brain', url: target, startedAt: new Date(now.getTime() - 50_000).toISOString(), steps: {} }] };
+  await atomicJSON(join(runs, `${firstId}.json`), first);
+  await atomicJSON(join(runs, `${activeId}.json`), active);
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/latest-run.json'), active);
+  const articleId = createHash('sha256').update(`brain\n${target}`).digest('hex');
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'), { version: 1, pendingSync: {}, ownedRuns: [],
+    deferredSaves: {}, active: { site: 'brain', url: target, articleId, runId: activeId, phase: 'stage' } });
+
+  const result = await runPipeline(f), saved = await readJSON(join(runs, `${activeId}.json`));
+  const queue = await readJSON(join(f.cwd, '.app-data/discovery/evaluation-queue.json'));
+  const held = queue.items.find(item => item.url === target);
+  assert.equal(saved.articles[0].status, 'held');
+  assert.equal(saved.articles[0].holdReason, '前回の実行中断');
+  assert.equal(held.processingBlocker.evidence, 'RUN:PROCESS_INTERRUPTED');
+  assert.equal(held.processingBlocker.failureCount, 2);
+  assert.equal(Date.parse(held.processingBlocker.retryAfter) - now.getTime(), 6 * 3600_000);
+  assert.equal(result.interruptedArticleHold.reason, '前回の実行中断');
+  assert.equal(result.synced, 1);
+  assert.equal(result.articles.some(article => article.url === target), false);
+  assert.ok(result.articles.some(article => article.url === f.items[1].url && article.status === 'synced'));
 });
 test('PULL失敗を記録して候補評価を続け、最後に現在の候補一覧を同期する', async t => {
   const f = await setup(t, 1); const runner = async options => {
@@ -282,6 +312,36 @@ test('AbortSignalで実行中の子プロセスを終了できる', async () => 
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 100);
   const result = await runCommand({ executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'], timeoutMs: 5000, signal: controller.signal });
   clearTimeout(timer); assert.equal(result.aborted, true); assert.ok(result.elapsedMs < 3000);
+});
+test('タイムアウト時にラッパーが別プロセスグループのブラウザー子孫を終了し、stdio待ちを残さない', async () => {
+  const marker = join(tmpdir(), `pipeline-browser-child-${randomUUID()}`);
+  const script = `const {spawn}=require('node:child_process');
+    const marker=${JSON.stringify(marker)};
+    const child=spawn(process.execPath,['-e',\"process.on('SIGTERM',()=>{require('node:fs').writeFileSync(\"+JSON.stringify(marker)+\",'stopped');process.exit(0)});setInterval(()=>{},1000)\"],{detached:true,stdio:['ignore','inherit','inherit']});
+    process.on('SIGTERM',()=>{try{process.kill(-child.pid,'SIGTERM')}catch{};child.once('close',()=>process.exit(143))});
+    setInterval(()=>{},1000);`;
+  try {
+    const result = await runCommand({ executable: process.execPath, args: ['-e', script], timeoutMs: 1_200,
+      terminationGraceMs: 1500 });
+    assert.equal(result.timedOut, true);
+    assert.equal(await readFile(marker, 'utf8'), 'stopped');
+    assert.ok(result.elapsedMs < 3500);
+  } finally { await rm(marker, { force: true }); }
+});
+test('ブラウザーの別プロセスグループを追跡してSIGTERMで全体を終了できる', async () => {
+  const tracker = trackDetachedProcessGroups(childProcess);
+  try {
+    const child = childProcess.spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'],
+      { detached: true, stdio: 'ignore' });
+    await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    assert.ok(tracker.pids.has(child.pid));
+    const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
+    tracker.kill('SIGTERM');
+    assert.equal((await closed).signal, 'SIGTERM');
+  } finally {
+    tracker.kill('SIGKILL');
+    tracker.restore();
+  }
 });
 test('収集漏れを再開し、不完全バッチだけrepairする。完了バッチは再取得しない', async t => {
   for (const mode of ['missing', 'incomplete', 'complete']) {
@@ -478,6 +538,8 @@ test('読取・評価の技術的保留は1/2/4/8/16/24時間で再試行し、�
  for(const [step,code] of [['EVALUATE','AUTHENTICATION'],['EVALUATE','USAGE_LIMIT'],['EVALUATE','MODEL_UNAVAILABLE'],['STAGE','STAGING_CAPACITY'],['SYNC','SYNC_FAILED'],['STAGE','RUN_LEASE_NOT_OWNED']])
   assert.deepEqual(technicalRetry(previous,{step,code,now}),{});
  assert.equal(technicalRetry(previous,{step:'EVALUATE',code:'PUBLIC_IMAGES_UNCONFIRMED',now}).failureCount,1);
+ assert.equal(technicalRetry(null,{step:'RUN',code:'PROCESS_INTERRUPTED',now}).failureCount,1);
+ assert.deepEqual(technicalRetry(null,{step:'RUN',code:'OTHER',now}),{});
 });
 test('同じ理由が続いた記事を6時間後回しにし、失敗した26件同期から安全余裕を見積もる',async t=>{
  assert.equal(estimateNextArticleReserveMs([10_000,90_000,340_000]),300_000);

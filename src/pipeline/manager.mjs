@@ -13,7 +13,7 @@ import { evaluateStaged, saveEvaluated, loadPipelineConfig, pipelineError } from
 import { unverifiedIds } from './sync.mjs';
 import { enqueueNotification, refreshPendingMorningNotification } from './notifications.mjs';
 import { pipelineHealthStatus } from './health.mjs';
-import { closeInterruptedRuns, listInterruptedRuns } from './run-history.mjs';
+import { closeInterruptedRuns, countConsecutiveInterruptedArticleRuns, listInterruptedRuns } from './run-history.mjs';
 import { runCommand } from './command.mjs';
 import { formatUsageLimitSummary, usageLimitSummary } from './usage-report.mjs';
 
@@ -75,7 +75,7 @@ export function retryDue(entry, now = new Date()) {
 }
 export function repeatedFailureRetryAfter(blocker) {
   if (blocker?.status !== 'OPEN' || !Number.isSafeInteger(blocker.failureCount) || blocker.failureCount < 2
-    || !/^(?:STAGE|EVALUATE):[A-Z][A-Z0-9_]+$/.test(blocker.evidence ?? '')) return null;
+    || !/^(?:STAGE|EVALUATE|RUN):[A-Z][A-Z0-9_]+$/.test(blocker.evidence ?? '')) return null;
   const observed = Date.parse(blocker.observedAt);
   if (!Number.isFinite(observed)) return null;
   const retryAt = new Date(observed + 6 * 3600_000).toISOString();
@@ -83,8 +83,8 @@ export function repeatedFailureRetryAfter(blocker) {
     ? retryAt : null;
 }
 export function technicalRetry(previous, { step, code, now = new Date() }) {
-  if (!['STAGE', 'EVALUATE'].includes(step) || fatalCodes.has(code)
-    || /RUN_LEASE|PIPELINE_TIME_LIMIT|PIPELINE_SYNC_RESERVE|STAGING_CAPACITY/.test(code)) return {};
+  const retryable = ['STAGE', 'EVALUATE'].includes(step) || step === 'RUN' && code === 'PROCESS_INTERRUPTED';
+  if (!retryable || fatalCodes.has(code) || /RUN_LEASE|PIPELINE_TIME_LIMIT|PIPELINE_SYNC_RESERVE|STAGING_CAPACITY/.test(code)) return {};
   const evidence = `${step}:${code}`;
   const previousCount = previous?.status === 'OPEN' && previous.evidence === evidence ? previous.failureCount : 0;
   const failureCount = Number.isSafeInteger(previousCount) && previousCount > 0 ? Math.min(previousCount + 1, 1000) : 1;
@@ -280,7 +280,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   const interval = setInterval(heartbeat, config.heartbeatMs);
   const timer = setTimeout(() => controller.abort(), config.maxRunMs);
   const persist = async (path, value) => { await checkLease(); await atomicJSON(path, value); };
-  let state, queue, exitCode = null;
+  let state, queue, recoveredActive = null, exitCode = null;
   const run = { version: 1, runId, startedAt: startedAt.toISOString(), model: config.model, articles: [], steps: [], status: 'running' };
   const selected = new Set();
   const workDeadline = () => {
@@ -299,6 +299,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     await check();
     const remaining = (flushing ? deadline : workDeadline()) - clock().getTime();
     const result = await runner({ ...options, cwd, env, signal: controller.signal,
+      terminationGraceMs: options.terminationGraceMs ?? (options.args?.[0]?.endsWith('/stage-public-candidate.mjs') ? 15_000 : 2_000),
       timeoutMs: Math.max(1, Math.min(options.timeoutMs ?? 600_000, remaining)) });
     if (heartbeatFailure) throw heartbeatFailure;
     if (controller.signal.aborted || result.aborted) throw pipelineError('PIPELINE_TIME_LIMIT');
@@ -400,6 +401,36 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     if (state.version !== 1 || !state.pendingSync || !Array.isArray(state.ownedRuns)) throw pipelineError('PIPELINE_STATE_INVALID');
     state.deferredSaves ??= {};
     run.interruptedRuns = await closeInterruptedRuns({ runtimeDir: runtime, now: clock(), currentRunId: runId, persist });
+    const interruptedIds = new Set(run.interruptedRuns.map(item => item.runId));
+    const activeRunId = state.active?.runId;
+    const interruptedRunPath = activeRunId ? join(runtime, 'runs', `${activeRunId}.json`) : null;
+    let interruptedRun = interruptedRunPath ? await readJSON(interruptedRunPath) : null;
+    let interruptedRunWritePath = interruptedRunPath;
+    if (!interruptedRun && activeRunId) {
+      const latestPath = join(runtime, 'latest-run.json'), latestRun = await readJSON(latestPath);
+      if (latestRun?.runId === activeRunId) { interruptedRun = latestRun; interruptedRunWritePath = latestPath; }
+    }
+    if (state.active?.runId && (interruptedIds.has(state.active.runId) || interruptedRun?.status === 'interrupted')) {
+      recoveredActive = structuredClone(state.active);
+      if (interruptedRun) {
+        const priorArticle = interruptedRun.articles?.find(article => article.url === recoveredActive.url);
+        const heldArticle = { site: recoveredActive.site, url: recoveredActive.url, startedAt: priorArticle?.startedAt
+            ?? interruptedRun.startedAt, steps: priorArticle?.steps ?? {}, status: 'held', holdReason: '前回の実行中断',
+          failure: { step: String(recoveredActive.phase ?? 'stage').toUpperCase(), code: 'PREVIOUS_RUN_INTERRUPTED',
+            reason: '前回の実行中断' } };
+        if (priorArticle) Object.assign(priorArticle, heldArticle);
+        else (interruptedRun.articles ??= []).push(heldArticle);
+        interruptedRun.interruptedArticle = { site: recoveredActive.site, url: recoveredActive.url,
+          reason: '前回の実行中断' };
+        await persist(interruptedRunWritePath, interruptedRun);
+        const latestPath = join(runtime, 'latest-run.json'), latestRun = await readJSON(latestPath);
+        if (latestRun?.runId === recoveredActive.runId && latestPath !== interruptedRunWritePath)
+          await persist(latestPath, interruptedRun);
+      }
+      recoveredActive.consecutiveInterruptions = await countConsecutiveInterruptedArticleRuns(runtime, recoveredActive.url);
+      if (recoveredActive.phase !== 'save') state.active = null;
+      await saveState();
+    }
     await prepareMorning({ cwd, now: clock(), persist });
     run.revisionRecovery = await recoverReportRevisions(base, { check: checkLease });
     // A previously evaluated input can be saved again safely. A completed save
@@ -458,6 +489,25 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     }
     const priorQueue = await readJSON(join(base, 'discovery/evaluation-queue.json'), { items: [] });
     queue = await refreshedQueue(cwd, clock());
+    if (recoveredActive) {
+      let entry = queue.items.find(item => item.url === recoveredActive.url);
+      if (!entry) {
+        entry = { site: recoveredActive.site, url: recoveredActive.url, status: 'pending', firstSeenAt: clock().toISOString() };
+        queue.items.push(entry);
+      }
+      const previous = entry.processingBlocker;
+      const previousCount = previous?.status === 'OPEN' && previous.evidence === 'RUN:PROCESS_INTERRUPTED'
+        && Number.isSafeInteger(previous.failureCount) ? previous.failureCount : 0;
+      const failureCount = Math.max(previousCount + 1, recoveredActive.consecutiveInterruptions ?? 1, 1);
+      const delayHours = failureCount === 1 ? 1 : Math.min(24, 6 * (2 ** Math.min(failureCount - 2, 2)));
+      entry.processingBlocker = { code: 'previous_run_interrupted', status: 'OPEN', source: 'execution_error',
+        evidence: 'RUN:PROCESS_INTERRUPTED', observedAt: clock().toISOString(), failureCount,
+        retryAfter: new Date(clock().getTime() + delayHours * 3600_000).toISOString() };
+      if (entry.status !== 'evaluated' && entry.status !== 'ineligible') entry.status = 'pending';
+      run.interruptedArticleHold = { site: recoveredActive.site, url: recoveredActive.url,
+        reason: '前回の実行中断', failureCount, retryAfter: entry.processingBlocker.retryAfter };
+      if (recoveredActive.phase !== 'save') selected.add(recoveredActive.url);
+    }
     for (const entry of queue.items) {
       const retryAfter = repeatedFailureRetryAfter(entry.processingBlocker);
       if (retryAfter) entry.processingBlocker.retryAfter = retryAfter;

@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile, rename, rm, realpath, lstat } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertPipelineLease } from '../operations/lease-guard.mjs';
+import { runCommand } from '../pipeline/command.mjs';
 
 const hosts = { brain: 'brain-market.com', note: 'note.com', tips: 'tips.jp' };
 const readerScript = fileURLToPath(new URL('../../scripts/read-public-candidate.mjs', import.meta.url));
@@ -12,17 +12,27 @@ const fail = code => Object.assign(new Error(code), { code });
 const readerStages = new Set(['browser_launch', 'context_setup', 'navigation', 'body_wait', 'boundary_wait',
   'scope_validation', 'image_capture', 'visible_scope_capture']);
 
-function readPublic({ site, url, temporaryDirectory }) {
-  const result = spawnSync(process.execPath, [readerScript, site, url, '--capture-all-images',
-    ...(process.env.ARTICLE_CAPTURE_PUBLIC_SCOPE === '1' ? ['--capture-visible-scope'] : [])], {
-    encoding: 'utf8', timeout: 240_000, maxBuffer: 20 * 1024 * 1024,
-    env: { ...process.env, TMPDIR: temporaryDirectory },
-  });
-  if (result.error) throw fail(result.error.code === 'ETIMEDOUT' ? 'READER_TIMEOUT' : 'READER_PROCESS_FAILED');
+async function readPublic({ site, url, temporaryDirectory, signal }) {
+  let result;
+  try {
+    result = await runCommand({ executable: process.execPath, args: [readerScript, site, url, '--capture-all-images',
+      ...(process.env.ARTICLE_CAPTURE_PUBLIC_SCOPE === '1' ? ['--capture-visible-scope'] : [])],
+      cwd: process.cwd(), timeoutMs: 240_000, maxBytes: 20 * 1024 * 1024, signal, terminationGraceMs: 9_000,
+      env: { ...process.env, TMPDIR: temporaryDirectory },
+    });
+  } catch { throw fail('READER_PROCESS_FAILED'); }
+  if (result.timedOut) {
+    let diagnostic;
+    try { diagnostic = JSON.parse(result.stderr.trim().split('\n').at(-1)); } catch { /* no structured reader diagnostic */ }
+    const error = fail(diagnostic?.code === 'READER_TIMEOUT' ? diagnostic.code : 'READER_TIMEOUT');
+    if (readerStages.has(diagnostic?.stage)) error.stage = diagnostic.stage;
+    throw error;
+  }
+  if (result.aborted) throw fail('READER_ABORTED');
   let output;
   try { output = JSON.parse((result.stdout.trim() || result.stderr.trim()).split('\n').at(-1)); }
   catch { throw fail('READER_INVALID_OUTPUT'); }
-  if (result.status !== 0 || output.status !== 'extracted') {
+  if (result.code !== 0 || output.status !== 'extracted') {
     throw Object.assign(fail(output.code ?? 'PUBLIC_READ_FAILED'), { stage: output.stage });
   }
   return output;
@@ -43,7 +53,7 @@ async function publish(work, destination) {
   if (previous) await rm(backup, { recursive: true, force: true });
 }
 
-export async function stagePublicCandidate({ site, url: inputUrl, root = resolve('.codex-runtime/staging'), reader = readPublic }) {
+export async function stagePublicCandidate({ site, url: inputUrl, root = resolve('.codex-runtime/staging'), reader = readPublic, signal }) {
   await assertPipelineLease();
   if (!Object.hasOwn(hosts, site)) throw fail('UNSUPPORTED_SITE');
   let url;
@@ -71,7 +81,7 @@ export async function stagePublicCandidate({ site, url: inputUrl, root = resolve
     await mkdir(temporaryDirectory, { mode: 0o700 });
     let staged;
     try {
-      const article = await reader({ site, url: url.href, temporaryDirectory });
+      const article = await reader({ site, url: url.href, temporaryDirectory, signal });
       if (article.status !== 'extracted') throw Object.assign(fail(article.code ?? 'PUBLIC_READ_FAILED'), { stage: article.stage });
       if (article.site !== site || article.url !== url.href || !Array.isArray(article.blocks)
         || !article.blocks.every(text => typeof text === 'string')

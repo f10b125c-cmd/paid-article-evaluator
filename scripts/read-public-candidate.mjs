@@ -7,7 +7,27 @@ import { capturePublicImage } from '../src/acquisition/capture-public-image.mjs'
 import { settlePublicPage, warmPublicPage, publicSignature } from '../src/acquisition/settle-public-page.mjs';
 import { capturePublicScope } from '../src/acquisition/capture-public-scope.mjs';
 import { rm } from 'node:fs/promises';
+import { writeSync } from 'node:fs';
 import { dirname } from 'node:path';
+import childProcess from 'node:child_process';
+import { trackDetachedProcessGroups } from '../src/acquisition/detached-process-groups.mjs';
+
+const browserProcessGroups = trackDetachedProcessGroups(childProcess);
+process.once('exit', () => browserProcessGroups.kill('SIGKILL'));
+let terminationTimer;
+const deferTermination = signal => {
+  if (terminationTimer) return;
+  // Playwright's SIGTERM handler closes Chromium gracefully. If that stalls,
+  // kill every tracked browser process group and exit instead of hanging.
+  terminationTimer = setTimeout(() => {
+    browserProcessGroups.kill('SIGKILL');
+    try { writeSync(2, `${JSON.stringify({ status: 'failed', code: 'READER_TIMEOUT', stage })}\n`); } catch { /* stream closed */ }
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  }, 6_000);
+  terminationTimer.unref();
+};
+process.on('SIGTERM', () => deferTermination('SIGTERM'));
+process.on('SIGINT', () => deferTermination('SIGINT'));
 
 const [site, inputUrl, ...extra] = process.argv.slice(2);
 const hosts = { brain: 'brain-market.com', note: 'note.com', tips: 'tips.jp' };
@@ -145,5 +165,8 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close().catch(() => {});
+  browserProcessGroups.kill('SIGKILL');
+  browserProcessGroups.restore();
+  clearTimeout(terminationTimer);
   if (!capturesReturned) await Promise.all(capturedDirectories.map(path => rm(path, { recursive: true, force: true })));
 }
