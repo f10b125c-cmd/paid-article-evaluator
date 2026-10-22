@@ -57,7 +57,7 @@ export async function listInterruptedRuns(runtimeDir, { from = -Infinity, throug
 
 // Count the trailing run streak for one URL. This is used when state.active
 // proves which article was interrupted even though the old run lacks steps.
-export async function countConsecutiveInterruptedArticleRuns(runtimeDir, url) {
+export async function countConsecutiveInterruptedArticleRuns(runtimeDir, url, { excludeRunId } = {}) {
   const directory = join(runtimeDir, 'runs');
   let names;
   try { names = await readdir(directory); }
@@ -66,6 +66,7 @@ export async function countConsecutiveInterruptedArticleRuns(runtimeDir, url) {
   for (const name of names) {
     if (!runFile.test(name)) continue;
     const record = await readJSON(join(directory, name));
+    if (record?.runId === excludeRunId) continue;
     if (!Number.isFinite(Date.parse(record?.startedAt))) continue;
     runs.push({ status: record.status, startedAt: record.startedAt,
       hasActiveArticle: (record.articles ?? []).some(article => article.url === url

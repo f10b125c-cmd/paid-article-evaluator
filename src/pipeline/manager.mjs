@@ -46,7 +46,13 @@ export function commandFailure(result, step) {
   return result.timedOut ? `${step}_TIMEOUT` : result.outputLimit ? `${step}_OUTPUT_LIMIT` : `${step}_FAILED`;
 }
 function structuredFailure(result) {
-  try { return JSON.parse(result.stderr.trim().split('\n').at(-1)); } catch { return null; }
+  for (const line of result.stderr.trim().split('\n').reverse()) {
+    try {
+      const value = JSON.parse(line);
+      if (value && typeof value === 'object' && (typeof value.code === 'string' || value.reason?.stage || value.stage)) return value;
+    } catch { /* Inspect only structured safe error lines. */ }
+  }
+  return null;
 }
 function publicReadDiagnosticValue(value) {
   try {
@@ -132,9 +138,10 @@ async function recentTimingHistory(runtimeDir) {
       const steps = ['stageMs', 'evaluateMs', 'saveMs'].map(key => article.steps?.[key]).filter(value => Number.isFinite(value) && value > 0);
       return steps.length ? steps.reduce((sum, value) => sum + value, 0) : article.elapsedMs;
     }).filter(value => Number.isFinite(value) && value > 0));
-  const syncSamples = runs.map(run => run.syncBatch).filter(batch => batch?.status === 'synced' && !batch.failure
-    && Number.isSafeInteger(batch.count ?? batch.ids?.length) && (batch.count ?? batch.ids?.length) > 0
-    && Number.isFinite(batch.elapsedMs) && batch.elapsedMs > 0)
+  const syncSamples = runs.flatMap(run => run.syncBatches ?? (run.syncBatch ? [run.syncBatch] : []))
+    .filter(batch => batch?.status === 'synced' && !batch.failure
+      && Number.isSafeInteger(batch.count ?? batch.ids?.length) && (batch.count ?? batch.ids?.length) > 0
+      && Number.isFinite(batch.elapsedMs) && batch.elapsedMs > 0)
     .map(batch => ({ count: batch.count ?? batch.ids.length, elapsedMs: batch.elapsedMs,
       timeLimited: batch.failure === 'PIPELINE_TIME_LIMIT' }));
   return { articleDurations, syncSamples };
@@ -268,7 +275,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     }
   }
   const runId = randomUUID(), startedAt = clock(), deadline = startedAt.getTime() + config.maxRunMs;
-  let flushing = false, articleInProgress = false, timingHistory = { articleDurations: [], syncSamples: [] };
+  let flushing = false, articleInProgress = false, activeArticle = null, timingHistory = { articleDurations: [], syncSamples: [] };
   const syncReserveMaxMs = Math.max(1, Math.floor(config.maxRunMs / 10));
   const reserveFloorMs = Math.min(config.syncReserveMs ?? 180_000, syncReserveMaxMs);
   const articleLookaheadMs = Math.min(maxArticleLookaheadMs, Math.max(1, config.maxRunMs / 10));
@@ -292,7 +299,8 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   const timer = setTimeout(() => controller.abort(), config.maxRunMs);
   const persist = async (path, value) => { await checkLease(); await atomicJSON(path, value); };
   let state, queue, recoveredActive = null, exitCode = null;
-  const run = { version: 1, runId, startedAt: startedAt.toISOString(), model: config.model, articles: [], steps: [], status: 'running' };
+  const run = { version: 1, runId, leaseId: acquired.lease.leaseId, startedAt: startedAt.toISOString(),
+    model: config.model, articles: [], steps: [], status: 'running' };
   const selected = new Set();
   const workDeadline = () => {
     const syncCount = Object.keys(state?.pendingSync ?? {}).length + 1;
@@ -306,11 +314,34 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   };
   const log = async () => { await persist(join(runtime, 'runs', `${runId}.json`), run); await persist(join(runtime, 'latest-run.json'), run); };
   const saveState = () => persist(statePath, state);
+  const restoreArticleProgress = () => activeArticle
+    ? { step: 'ARTICLE_PROGRESS', startedAt: clock().toISOString(), site: activeArticle.site, url: activeArticle.url }
+    : null;
+  const recordStep = async (step, action, metadata = {}) => {
+    const startedAt = clock().toISOString(), event = { step, status: 'running', startedAt, ...metadata };
+    run.steps.push(event);
+    run.activeStep = { step, startedAt, ...metadata };
+    await log();
+    try {
+      const result = await action(event);
+      event.status = 'finished'; event.endedAt = clock().toISOString(); event.elapsedMs = Math.max(0, clock() - new Date(startedAt));
+      run.activeStep = restoreArticleProgress();
+      await log();
+      return result;
+    } catch (error) {
+      event.status = 'failed'; event.endedAt = clock().toISOString(); event.elapsedMs = Math.max(0, clock() - new Date(startedAt));
+      event.failureCode = safeFailure(error); run.activeStep = restoreArticleProgress();
+      await log().catch(() => {});
+      throw error;
+    }
+  };
   const supervised = async options => {
     await check();
     const remaining = (flushing ? deadline : workDeadline()) - clock().getTime();
     const result = await runner({ ...options, cwd, env, signal: controller.signal,
       terminationGraceMs: options.terminationGraceMs ?? (options.args?.[0]?.endsWith('/stage-public-candidate.mjs') ? 15_000 : 2_000),
+      onSpawn: pid => { if (Number.isSafeInteger(pid)) { run.activeStep && (run.activeStep.childPid = pid); process.send?.({ type: 'pipeline-child', pid, runId }); } },
+      onExit: pid => { process.send?.({ type: 'pipeline-child-exit', pid, runId }); },
       timeoutMs: Math.max(1, Math.min(options.timeoutMs ?? 600_000, remaining)) });
     if (heartbeatFailure) throw heartbeatFailure;
     if (controller.signal.aborted || result.aborted) throw pipelineError('PIPELINE_TIME_LIMIT');
@@ -319,17 +350,20 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     return result;
   };
   const command = async (step, script, args = [], timeoutMs = 600_000) => {
-    const result = await supervised({ executable: process.execPath, args: [join(cwd, 'scripts', script), ...args], timeoutMs });
-    run.steps.push({ step, elapsedMs: result.elapsedMs, exitCode: result.code });
-    if (result.code !== 0 || result.timedOut || result.outputLimit) {
-      // Structured command errors and error streams only; never article/model text.
-      const failure = structuredFailure(result);
-      const readerStage = failure?.reason?.stage ?? failure?.stage;
-      throw pipelineError(commandFailure(result, step), step === 'STAGE'
-        && /^(?:browser_launch|context_setup|navigation|body_wait|boundary_wait|scope_validation|image_capture|visible_scope_capture)$/.test(readerStage ?? '')
-        ? { readerStage } : {});
-    }
-    return result;
+    return recordStep(step, async event => {
+      const result = await supervised({ executable: process.execPath, args: [join(cwd, 'scripts', script), ...args], timeoutMs });
+      event.exitCode = result.code; event.timedOut = Boolean(result.timedOut);
+      if (result.code !== 0 || result.timedOut || result.outputLimit) {
+        // Structured command errors and error streams only; never article/model text.
+        const failure = structuredFailure(result);
+        if (failure?.diagnostics) event.diagnostics = failure.diagnostics;
+        const readerStage = failure?.reason?.stage ?? failure?.stage;
+        throw pipelineError(commandFailure(result, step), step === 'STAGE'
+          && /^(?:browser_launch|context_setup|navigation|body_wait|boundary_wait|scope_validation|image_capture|visible_scope_capture)$/.test(readerStage ?? '')
+          ? { readerStage } : {});
+      }
+      return result;
+    }, { ...(activeArticle ? { site: activeArticle.site, url: activeArticle.url } : {}) });
   };
   const sync = async ids => retryStep(async () => {
     await command('SYNC', 'sync-cloudflare.mjs', ids.map(id => `--force-report=${id}`));
@@ -346,18 +380,25 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     const ids = Object.keys(state.pendingSync);
     for (const id of ids) if (!run.articles.some(a => a.id === id && a.localSaved)) {
       const receipt = state.pendingSync[id];
+      if (receipt.url) selected.add(receipt.url);
       run.articles.push({ ...receipt, id, startedAt: receipt.startedAt ?? clock().toISOString(),
         steps: structuredClone(receipt.steps ?? {}),
         status: 'saved', localSaved: true, resumedSync: true, elapsedMs: receipt.elapsedMs ?? 0 });
     }
-    run.syncBatch = { ids, count: ids.length, startedAt: clock().toISOString(),
+    const syncStartedAt = clock().toISOString();
+    const batch = { ids, count: ids.length, startedAt: syncStartedAt,
       remainingBudgetMs: deadline - clock().getTime(), status: 'running' };
-    run.syncBatch.reservedMs = estimateSyncReserveMs(ids.length, timingHistory.syncSamples, reserveFloorMs, syncReserveMaxMs); await log();
+    batch.reservedMs = estimateSyncReserveMs(ids.length, timingHistory.syncSamples, reserveFloorMs, syncReserveMaxMs);
+    if (ids.length || !run.syncBatch) run.syncBatch = batch;
+    (run.syncBatches ??= []).push(batch);
+    const syncEvent = { step: 'SYNC_BATCH', status: 'running', startedAt: syncStartedAt, count: ids.length };
+    run.steps.push(syncEvent); run.activeStep = { step: syncEvent.step, startedAt: syncStartedAt, count: ids.length };
+    await log();
     const start = clock();
     const firstStep = run.steps.length;
     const recordPhaseTimes = () => {
       const steps = run.steps.slice(firstStep);
-      run.syncBatch.steps = {
+      batch.steps = {
         syncMs: steps.filter(step => step.step === 'SYNC').reduce((sum, step) => sum + step.elapsedMs, 0),
         verifyMs: steps.filter(step => step.step === 'VERIFY').reduce((sum, step) => sum + step.elapsedMs, 0),
       };
@@ -382,8 +423,8 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         article.publicComplete = Boolean(saved && evaluationCompletion(saved.report, saved).complete);
         article.fingerprint = verified.fingerprints[article.id]; article.status = 'synced';
         if (ids.length) {
-          article.steps.syncMs = Math.round(run.syncBatch.steps.syncMs / ids.length);
-          article.steps.verifyMs = Math.round(run.syncBatch.steps.verifyMs / ids.length);
+          article.steps.syncMs = Math.round(batch.steps.syncMs / ids.length);
+          article.steps.verifyMs = Math.round(batch.steps.verifyMs / ids.length);
           article.syncTimeAllocation = 'equal_share_of_final_batch';
           article.elapsedMs = (article.elapsedMs ?? 0) + article.steps.syncMs + article.steps.verifyMs;
         }
@@ -393,25 +434,32 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       }
       for (const id of ids) delete state.pendingSync[id];
       await saveState();
-      run.syncBatch.status = 'synced'; run.syncBatch.count = ids.length;
+      batch.status = 'synced'; batch.count = ids.length;
     } catch (error) {
       recordPhaseTimes();
-      const code = safeFailure(error); run.syncBatch.status = 'held'; run.syncBatch.failure = code;
+      const code = safeFailure(error); batch.status = 'held'; batch.failure = code;
       for (const article of run.articles.filter(a => a.localSaved && ids.includes(a.id))) {
         article.status = 'held'; article.failure = { step: 'SYNC', code, attempts: error.attempts ?? 1 };
       }
       throw error;
     } finally {
-      run.syncBatch.elapsedMs = clock() - start; run.syncBatch.endedAt = clock().toISOString();
+      batch.elapsedMs = clock() - start; batch.endedAt = clock().toISOString();
+      syncEvent.status = batch.status === 'synced' ? 'finished' : 'failed';
+      syncEvent.endedAt = batch.endedAt; syncEvent.elapsedMs = batch.elapsedMs;
+      if (batch.failure) syncEvent.failureCode = batch.failure;
+      run.activeStep = null; await log().catch(() => {});
     }
   };
   try {
     await mkdir(join(runtime, 'runs'), { recursive: true, mode: 0o700 });
-    timingHistory = await recentTimingHistory(runtime);
-    state = await readJSON(statePath, { version: 1, pendingSync: {}, ownedRuns: [], active: null, fatal: null });
-    if (state.version !== 1 || !state.pendingSync || !Array.isArray(state.ownedRuns)) throw pipelineError('PIPELINE_STATE_INVALID');
-    state.deferredSaves ??= {};
-    run.interruptedRuns = await closeInterruptedRuns({ runtimeDir: runtime, now: clock(), currentRunId: runId, persist });
+    await recordStep('INITIALIZE', async () => {
+      timingHistory = await recentTimingHistory(runtime);
+      state = await readJSON(statePath, { version: 1, pendingSync: {}, ownedRuns: [], active: null, fatal: null });
+      if (state.version !== 1 || !state.pendingSync || !Array.isArray(state.ownedRuns)) throw pipelineError('PIPELINE_STATE_INVALID');
+      state.deferredSaves ??= {};
+    });
+    run.interruptedRuns = await recordStep('RECOVER_INTERRUPTED_RUNS', () =>
+      closeInterruptedRuns({ runtimeDir: runtime, now: clock(), currentRunId: runId, persist }));
     const interruptedIds = new Set(run.interruptedRuns.map(item => item.runId));
     const activeRunId = state.active?.runId;
     const interruptedRunPath = activeRunId ? join(runtime, 'runs', `${activeRunId}.json`) : null;
@@ -438,19 +486,20 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         if (latestRun?.runId === recoveredActive.runId && latestPath !== interruptedRunWritePath)
           await persist(latestPath, interruptedRun);
       }
-      recoveredActive.consecutiveInterruptions = await countConsecutiveInterruptedArticleRuns(runtime, recoveredActive.url);
+      recoveredActive.consecutiveInterruptions = await countConsecutiveInterruptedArticleRuns(runtime, recoveredActive.url, { excludeRunId: runId });
       if (recoveredActive.phase !== 'save') state.active = null;
       await saveState();
     }
-    await prepareMorning({ cwd, now: clock(), persist });
-    run.revisionRecovery = await recoverReportRevisions(base, { check: checkLease });
+    await recordStep('MORNING_REPORT', () => prepareMorning({ cwd, now: clock(), persist }));
+    run.revisionRecovery = await recordStep('REVISION_RECOVERY', () => recoverReportRevisions(base, { check: checkLease }));
     // A previously evaluated input can be saved again safely. A completed save
     // is detected from actual artifacts, including a crash before its receipt.
-    if (!state.active) {
-      const deferred = Object.entries(state.deferredSaves)[0];
-      if (deferred) { state.active = deferred[1]; delete state.deferredSaves[deferred[0]]; }
-    }
-    if (state.active) {
+    await recordStep('RECOVER_ACTIVE_ARTICLE', async () => {
+      if (!state.active) {
+        const deferred = Object.entries(state.deferredSaves)[0];
+        if (deferred) { state.active = deferred[1]; delete state.deferredSaves[deferred[0]]; }
+      }
+      if (state.active) {
       const active = state.active;
       if (!['brain', 'note', 'tips'].includes(active.site) || articleHash(active.site, active.url) !== active.articleId)
         throw pipelineError('PIPELINE_STATE_INVALID');
@@ -480,13 +529,25 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         }
         state.active = null;
       } else state.active = null;
-    }
+      }
+      await saveState();
+    });
     for (const deferred of Object.values(state.deferredSaves)) selected.add(deferred.url);
-    await cleanOwnedStages(cwd, state.ownedRuns);
-    state.ownedRuns = [runId]; await saveState();
-    await executionStatus('start', { baseDir: base, now: clock() });
+    await recordStep('OWNED_STAGE_CLEANUP', async () => {
+      await cleanOwnedStages(cwd, state.ownedRuns);
+      state.ownedRuns = [runId]; await saveState();
+    });
+    if (Object.keys(state.pendingSync).length) {
+      await recordStep('RECOVER_PENDING_SYNC', async () => {
+        flushing = true;
+        try { await flushSync(); } finally { flushing = false; }
+      });
+    }
+    await recordStep('EXECUTION_START', () => executionStatus('start', { baseDir: base, now: clock() }));
     await log();
-    const date = dueBatchDate(clock()), batch = await readBatch(date, base);
+    const { date, batch } = await recordStep('READ_COLLECTION_BATCH', async () => {
+      const date = dueBatchDate(clock()); return { date, batch: await readBatch(date, base) };
+    });
     if (collectionIncomplete(batch)) {
       try { await command('COLLECT', 'collect-candidates.mjs', [`--batch-date=${date}`, ...(batch ? ['--repair'] : [])], 900_000); }
       catch (error) { if (fatalCodes.has(safeFailure(error)) || /TIME_LIMIT|RUN_LEASE/.test(safeFailure(error))) throw error;
@@ -498,8 +559,12 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       if (fatalCodes.has(code) || /TIME_LIMIT|RUN_LEASE/.test(code)) throw error;
       run.pullFailure = code;
     }
-    const priorQueue = await readJSON(join(base, 'discovery/evaluation-queue.json'), { items: [] });
-    queue = await refreshedQueue(cwd, clock());
+    const { priorQueue, refreshed } = await recordStep('QUEUE_REFRESH', async () => ({
+      priorQueue: await readJSON(join(base, 'discovery/evaluation-queue.json'), { items: [] }),
+      refreshed: await refreshedQueue(cwd, clock()),
+    }));
+    queue = refreshed;
+    const plannedUrls = await recordStep('QUEUE_RECONCILIATION', async () => {
     if (recoveredActive) {
       let entry = queue.items.find(item => item.url === recoveredActive.url);
       if (!entry) {
@@ -531,20 +596,24 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     await persist(join(base, 'discovery/evaluation-queue.json'), queue);
     // Keep this invocation's interleaved ordering. Calling nextPending(..., 1)
     // repeatedly would restart at Brain after every completed article.
-    const plannedUrls = nextPending({ ...queue, items: queue.items.filter(item => retryDue(item, clock())) }, queue.items.length).map(item => item.url);
+    return nextPending({ ...queue, items: queue.items.filter(item => retryDue(item, clock())) }, queue.items.length).map(item => item.url);
+    });
     while (run.articles.length < maxArticles) {
       await check();
-      const pending = Object.entries(state.pendingSync).find(([, value]) => !selected.has(value.url));
-      let item = pending ? { ...pending[1], reportId: pending[0] }
-        : plannedUrls.filter(url => !selected.has(url)).map(url => queue.items.find(e => e.url === url))
-          .find(entry => entry && ['pending', 'needs_review'].includes(entry.status));
-      if (!item) {
-        // Cached manifest values must match the current content, not just an ID.
-        const completeIds = queue.items.filter(e => e.status === 'evaluated' && e.reportId).map(e => e.reportId);
-        const missing = await unverifiedIds(completeIds, await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {}), cwd);
-        const entry = queue.items.find(e => missing.includes(e.reportId) && !selected.has(e.url));
-        if (entry) { item = entry; state.pendingSync[entry.reportId] = { site: entry.site, url: entry.url }; await saveState(); }
-      }
+      const item = await recordStep('SELECT_NEXT_ARTICLE', async () => {
+        const pending = Object.entries(state.pendingSync).find(([, value]) => !selected.has(value.url));
+        let item = pending ? { ...pending[1], reportId: pending[0] }
+          : plannedUrls.filter(url => !selected.has(url)).map(url => queue.items.find(e => e.url === url))
+            .find(entry => entry && ['pending', 'needs_review'].includes(entry.status));
+        if (!item) {
+          // Cached manifest values must match the current content, not just an ID.
+          const completeIds = queue.items.filter(e => e.status === 'evaluated' && e.reportId).map(e => e.reportId);
+          const missing = await unverifiedIds(completeIds, await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {}), cwd);
+          const entry = queue.items.find(e => missing.includes(e.reportId) && !selected.has(e.url));
+          if (entry) { item = entry; state.pendingSync[entry.reportId] = { site: entry.site, url: entry.url }; await saveState(); }
+        }
+        return item;
+      });
       if (!item) break;
       selected.add(item.url);
       const pendingReceipt = item.reportId ? state.pendingSync[item.reportId] : null;
@@ -553,35 +622,46 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         ...(pendingReceipt ? { id: item.reportId, localSaved: true, resumedSync: true,
           metrics: pendingReceipt.metrics ?? null, evaluationAttempts: structuredClone(pendingReceipt.evaluationAttempts ?? []),
           elapsedMs: pendingReceipt.elapsedMs ?? 0, publicComplete: pendingReceipt.publicComplete } : {}) };
-      run.articles.push(article); await log();
+      run.articles.push(article);
+      const articleStartedAt = clock().toISOString();
+      activeArticle = { site: item.site, url: item.url, startedAt: articleStartedAt };
+      run.activeArticle = { ...activeArticle };
+      const articleEvent = { step: 'ARTICLE', status: 'running', startedAt: articleStartedAt, site: item.site, url: item.url };
+      run.steps.push(articleEvent); run.activeStep = { step: 'ARTICLE_PROGRESS', startedAt: articleStartedAt, site: item.site, url: item.url };
+      await log();
       let step = 'SYNC';
       try {
         let id = item.reportId;
         if (!state.pendingSync[id]) {
           articleInProgress = true;
           step = 'STAGE';
-          await assertStageCapacity(cwd);
           const hash = articleHash(item.site, item.url);
-          state.active = { site: item.site, url: item.url, articleId: hash, runId, phase: 'stage' }; await saveState();
+          await recordStep('STAGE_SETUP', async () => {
+            await assertStageCapacity(cwd);
+            state.active = { site: item.site, url: item.url, articleId: hash, runId, phase: 'stage' }; await saveState();
+          }, { site: item.site, url: item.url });
           step = 'STAGE'; const stageStart = clock();
           article.stageAttempts = [];
           await retryStep(async attempt => {
             if (attempt > 1) await cleanOwnedStages(cwd, [runId]);
             try {
               const result = await command('STAGE', 'stage-public-candidate.mjs', [item.site, item.url], 300_000);
-              const staged = await readJSON(join(cwd, '.codex-runtime/staging', articleHash(item.site, item.url), 'article.json'));
-              article.publicRead = publicReadDiagnosticValue(staged);
+              await recordStep('STAGE_READBACK', async () => {
+                const staged = await readJSON(join(cwd, '.codex-runtime/staging', articleHash(item.site, item.url), 'article.json'));
+                article.publicRead = publicReadDiagnosticValue(staged);
+              }, { site: item.site, url: item.url });
               return result;
             }
             catch (error) { article.stageAttempts.push({ attempt, code: safeFailure(error), ...(error.readerStage ? { readerStage: error.readerStage } : {}) }); throw error; }
           }, { check, stopCodes: new Set(['TIMEOUT', 'PUBLIC_RENDER_LIMIT']) });
           article.steps.stageMs = clock() - stageStart;
-          state.active.phase = 'evaluate'; await saveState();
+          await recordStep('EVALUATION_PREPARE', async () => { state.active.phase = 'evaluate'; await saveState(); },
+            { site: item.site, url: item.url });
           step = 'EVALUATE';
           article.evaluationAttempts = [];
           const evaluationStart = clock();
           let evaluation;
-          try {
+          await recordStep('EVALUATE', async () => {
             evaluation = await retryStep(async attempt => {
               try {
                 const result = await evaluator({ stagedPath: join(cwd, '.codex-runtime/staging', hash, 'article.json'),
@@ -593,29 +673,36 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
                 throw error;
               }
             }, { check });
-          } finally { article.steps.evaluateMs = clock() - evaluationStart; }
+          }, { site: item.site, url: item.url });
+          article.steps.evaluateMs = clock() - evaluationStart;
           article.id = evaluation.id; article.metrics = evaluation.metrics ?? null;
           // Store metadata only; reconstructed paths are constrained on recovery.
-          state.active.evaluation = { ...evaluation }; delete state.active.evaluation.inputPath; delete state.active.evaluation.stagedPath;
-          state.active.phase = 'save'; await saveState();
+          await recordStep('SAVE_PREPARE', async () => {
+            state.active.evaluation = { ...evaluation }; delete state.active.evaluation.inputPath; delete state.active.evaluation.stagedPath;
+            state.active.phase = 'save'; await saveState();
+          }, { site: item.site, url: item.url });
           step = 'SAVE'; const saveStart = clock();
-          await check(); await saver({ evaluation, cwd, runner: supervised });
-          article.steps.saveMs = clock() - saveStart;
-          id = evaluation.id;
-          state.pendingSync[id] = { site: item.site, url: item.url, startedAt: article.startedAt,
-            steps: structuredClone(article.steps), elapsedMs: clock() - new Date(article.startedAt),
-            metrics: article.metrics, evaluationAttempts: structuredClone(article.evaluationAttempts) };
-          state.active = null; await saveState();
+          await recordStep('SAVE', async () => {
+            await check(); await saver({ evaluation, cwd, runner: supervised });
+            article.steps.saveMs = clock() - saveStart;
+            id = evaluation.id;
+            state.pendingSync[id] = { site: item.site, url: item.url, startedAt: article.startedAt,
+              steps: structuredClone(article.steps), elapsedMs: clock() - new Date(article.startedAt),
+              metrics: article.metrics, evaluationAttempts: structuredClone(article.evaluationAttempts) };
+            state.active = null; await saveState();
+          }, { site: item.site, url: item.url });
           articleInProgress = false;
         }
-        article.id = id; article.status = 'saved'; article.localSaved = true;
-        const entry = queue.items.find(e => e.url === item.url);
-        if (entry?.processingBlocker) entry.processingBlocker.status = 'RESOLVED';
-        const reports = await listReports(base), reportStates = await loadReportStates(reports, base);
-        const saved = reportStates.get(id);
-        article.publicComplete = Boolean(saved && evaluationCompletion(saved.report, saved).complete);
-        queue = refreshEvaluationQueue(queue, (await readJSON(join(base, 'discovery/state.json')))?.latest,
-          reports, clock().toISOString(), { reportStates, batches: await listBatches(base) });
+        await recordStep('ARTICLE_RECONCILE', async () => {
+          article.id = id; article.status = 'saved'; article.localSaved = true;
+          const entry = queue.items.find(e => e.url === item.url);
+          if (entry?.processingBlocker) entry.processingBlocker.status = 'RESOLVED';
+          const reports = await listReports(base), reportStates = await loadReportStates(reports, base);
+          const saved = reportStates.get(id);
+          article.publicComplete = Boolean(saved && evaluationCompletion(saved.report, saved).complete);
+          queue = refreshEvaluationQueue(queue, (await readJSON(join(base, 'discovery/state.json')))?.latest,
+            reports, clock().toISOString(), { reportStates, batches: await listBatches(base) });
+        }, { site: item.site, url: item.url });
       } catch (error) {
         const code = safeFailure(error);
         const entry = queue.items.find(e => e.url === item.url);
@@ -646,9 +733,19 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       } finally {
         articleInProgress = false;
         if (!article.resumedSync) article.elapsedMs = clock() - new Date(article.startedAt);
-        await checkLease();
-        await cleanOwnedStages(cwd, [runId]);
-        if (queue) await persist(join(base, 'discovery/evaluation-queue.json'), queue);
+        try {
+          await recordStep('ARTICLE_CLEANUP', async () => {
+            await checkLease();
+            await cleanOwnedStages(cwd, [runId]);
+            if (queue) await persist(join(base, 'discovery/evaluation-queue.json'), queue);
+          }, { site: item.site, url: item.url });
+        } finally {
+          article.endedAt = clock().toISOString();
+          articleEvent.status = article.failure ? 'held' : 'finished';
+          articleEvent.endedAt = article.endedAt; articleEvent.elapsedMs = Math.max(0, clock() - new Date(articleStartedAt));
+          if (article.failure?.code) articleEvent.failureCode = article.failure.code;
+          activeArticle = null; run.activeArticle = null; run.activeStep = null;
+        }
         await log();
       }
       // Stop the manual verification selection at this many complete saved
@@ -656,7 +753,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       if (stopAfterSynced && run.articles.filter(a => a.localSaved && a.publicComplete).length >= stopAfterSynced) break;
     }
   } catch (error) {
-    exitCode = safeFailure(error); run.status = 'checkpoint';
+    exitCode = safeFailure(error); run.finalStatus = 'checkpoint';
     if (exitCode === 'PIPELINE_SYNC_RESERVE') { run.checkpointReason = 'SYNC_TIME_RESERVED'; exitCode = null; }
     else run.failure = exitCode;
     try { await checkLease(); await checkpoint(exitCode ?? run.checkpointReason); } catch { /* another owner is authoritative */ }
@@ -664,25 +761,31 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     // Keep the heartbeat and hard deadline active during the one final batch.
     flushing = true;
     try {
-      await check();
-      await flushSync();
-      if (queue && state) {
-        await persist(join(base, 'discovery/evaluation-queue.json'), queue);
+      await recordStep('FINAL_RECONCILIATION', async () => {
         await check();
-        const status = await executionStatus('status', { baseDir: base, now: clock() });
-        const ids = queue.items.filter(e => e.status === 'evaluated' && e.reportId).map(e => e.reportId);
-        const missing = await unverifiedIds(ids, await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {}), cwd);
-        if (!run.failure && !status.continuationRequired && !collectionIncomplete(await readBatch(dueBatchDate(clock()), base))
-          && !Object.keys(state.pendingSync).length && !Object.keys(state.deferredSaves).length && !state.active && !missing.length) {
-          await executionStatus('finish', { baseDir: base, now: clock(), reason: '全候補の評価保存とD1内容指紋の照合を完了' }); run.status = 'finished';
-        } else { await checkpoint(run.checkpointReason ?? '記事数上限または処理可能候補の区切り。残件・未同期は次回継続'); run.status = 'checkpoint'; }
-      }
+        await flushSync();
+        if (queue && state) {
+          await persist(join(base, 'discovery/evaluation-queue.json'), queue);
+          await check();
+          const status = await executionStatus('status', { baseDir: base, now: clock() });
+          const ids = queue.items.filter(e => e.status === 'evaluated' && e.reportId).map(e => e.reportId);
+          const missing = await unverifiedIds(ids, await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {}), cwd);
+          if (!run.failure && !status.continuationRequired && !collectionIncomplete(await readBatch(dueBatchDate(clock()), base))
+            && !Object.keys(state.pendingSync).length && !Object.keys(state.deferredSaves).length && !state.active && !missing.length) {
+            await executionStatus('finish', { baseDir: base, now: clock(), reason: '全候補の評価保存とD1内容指紋の照合を完了' }); run.finalStatus = 'finished';
+          } else { await checkpoint(run.checkpointReason ?? '記事数上限または処理可能候補の区切り。残件・未同期は次回継続'); run.finalStatus = 'checkpoint'; }
+        }
+      });
     } catch (error) {
-      exitCode = safeFailure(error); run.status = 'checkpoint'; run.failure = exitCode;
+      exitCode = safeFailure(error); run.finalStatus = 'checkpoint'; run.failure = exitCode;
       try { await checkLease(); await checkpoint(exitCode); } catch { /* another owner is authoritative */ }
     }
     clearInterval(interval); clearTimeout(timer); await heartbeatWork;
+    const finalizeStartedAt = clock().toISOString();
+    const finalizeEvent = { step: 'FINALIZE', status: 'running', startedAt: finalizeStartedAt };
+    run.steps.push(finalizeEvent); run.activeStep = { step: 'FINALIZE', startedAt: finalizeStartedAt };
     try {
+      await log();
       await checkLease();
       if (state) {
         const repeatedFailure = exitCode ?? run.collectionFailure ?? run.pullFailure
@@ -693,11 +796,14 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         state.fatal = transition.streak; await saveState();
         await cleanOwnedStages(cwd, [runId]);
       }
+      run.status = run.finalStatus ?? 'checkpoint';
       run.endedAt = clock().toISOString(); run.elapsedMs = clock() - startedAt;
       run.saved = run.articles.filter(a => a.localSaved).length;
       run.ineligible = run.articles.filter(a => a.status === 'ineligible').length + (run.reclassifiedIneligible?.length ?? 0);
       run.synced = run.articles.filter(a => a.status === 'synced').length;
-      run.completedAndSynced = run.articles.filter(a => a.status === 'synced' && a.publicComplete).length; await log();
+      run.completedAndSynced = run.articles.filter(a => a.status === 'synced' && a.publicComplete).length;
+      finalizeEvent.status = 'finished'; finalizeEvent.endedAt = run.endedAt;
+      finalizeEvent.elapsedMs = Math.max(0, clock() - new Date(finalizeStartedAt)); run.activeStep = null; await log();
     } finally {
       // A stale process cannot release a successor's token.
       await runLease('release', { owner: config.workerOwner, leaseId: acquired.lease.leaseId, baseDir: base, now: clock() }).catch(() => {});

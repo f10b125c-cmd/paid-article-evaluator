@@ -19,6 +19,8 @@ export async function loadPipelineConfig(cwd = process.cwd()) {
     || config.attemptsPerStep !== 2 || config.maxStagedArticles !== 1
     || !/^[a-zA-Z0-9_-]{8,100}$/.test(config.workerOwner ?? '')
     || !Number.isInteger(config.heartbeatMs) || config.heartbeatMs < 1000 || config.heartbeatMs > 300_000
+    || !Number.isInteger(config.watchdogStepMs) || config.watchdogStepMs < 60_000 || config.watchdogStepMs > 900_000
+    || !Number.isInteger(config.watchdogArticleMs) || config.watchdogArticleMs < config.watchdogStepMs || config.watchdogArticleMs > 1_800_000
     || config.notificationMode !== 'luna_thread' || !/^[a-f0-9-]{36}$/.test(config.notificationThreadId ?? ''))
     throw pipelineError('INVALID_PIPELINE_CONFIG');
   return config;

@@ -26,8 +26,14 @@ test('Wranglerの進捗付きファイル書込み応答を読み、失敗・途
   const response = [{ results: [{ changes: 1 }], success: true }];
   assert.deepEqual(parseWranglerResponse(JSON.stringify(response)), response);
   assert.deepEqual(parseWranglerResponse('Uploading...\nStarting import...\n' + JSON.stringify(response, null, 2) + '\n'), response);
-  assert.throws(() => parseWranglerResponse('[{"success":false,"results":[]}]'), /D1_INVALID_RESPONSE/);
-  assert.throws(() => parseWranglerResponse('Starting import...\n[{"success":true'), /D1_INVALID_RESPONSE/);
+  assert.throws(() => parseWranglerResponse('[{"success":false,"results":[]}]'), error => {
+    assert.match(error.message, /D1_INVALID_RESPONSE/); assert.equal(error.diagnostics.failedItemCount, 1);
+    assert.equal(error.diagnostics.stdoutBytes, Buffer.byteLength('[{"success":false,"results":[]}]')); return true;
+  });
+  assert.throws(() => parseWranglerResponse('Starting import...\n[{"success":true'), error => {
+    assert.match(error.message, /D1_INVALID_RESPONSE/); assert.equal(error.diagnostics.parsedArrayCount, 0);
+    assert.equal(JSON.stringify(error.diagnostics).includes('success'), false); return true;
+  });
 });
 
 test('予定23時の日付と翌朝に見る日付は日本時間で判定する', () => {

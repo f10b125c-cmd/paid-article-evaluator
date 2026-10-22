@@ -2,18 +2,20 @@ import { spawn } from 'node:child_process';
 
 // Each child owns its process group so timeout also stops a browser/evaluator descendant.
 export function runCommand({ executable, args = [], cwd = process.cwd(), env = process.env, input, timeoutMs,
-  signal: abortSignal, maxBytes = 20 * 1024 * 1024, terminationGraceMs = 2_000 }) {
+  signal: abortSignal, maxBytes = 20 * 1024 * 1024, terminationGraceMs = 2_000, onSpawn, onExit }) {
   return new Promise((resolve, reject) => {
     const start = Date.now();
     if (abortSignal?.aborted) return resolve({ code: null, signal: null, stdout: '', stderr: '', timedOut: false,
       outputLimit: false, aborted: true, elapsedMs: 0 });
     const child = spawn(executable, args, { cwd, env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+    onSpawn?.(child.pid);
     let stdout = '', stderr = '', bytes = 0, timedOut = false, outputLimit = false, aborted = false, stopping = false,
       settled = false, killTimer, hardStopTimer;
     const kill = signal => { try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, signal); } catch { /* already stopped */ } };
     const finish = (code, signal, { closeOutput = false } = {}) => {
       if (settled) return;
       settled = true;
+      onExit?.(child.pid);
       clearTimeout(timer); clearTimeout(killTimer); clearTimeout(hardStopTimer);
       abortSignal?.removeEventListener('abort', onAbort);
       if (closeOutput) { child.stdout.destroy(); child.stderr.destroy(); }

@@ -100,6 +100,8 @@ test('3媒体を既存順序で保存し、最後に一括同期・照合する'
   const f = await setup(t); const result = await runPipeline(f);
   assert.equal(result.status, 'finished', JSON.stringify(result)); assert.equal(result.synced, 3);
   assert.deepEqual(result.articles.map(a => a.site), sites);
+  assert.ok(result.steps.every(step => step.startedAt && step.endedAt && step.status !== 'running'), JSON.stringify(result.steps));
+  assert.ok(result.articles.every(article => article.endedAt));
   assert.equal(f.calls.filter(c => c === 'stage-public-candidate.mjs').length, 3);
   assert.equal(f.calls.filter(c => c === 'verify-pipeline-sync.mjs').length, 1);
   assert.equal(f.calls.filter(c => c === 'sync-cloudflare.mjs').length, 1);
@@ -188,6 +190,7 @@ test('日中はpendingSyncだけでも通常処理し、再評価せず同期す
   assert.equal(result.synced, 1); assert.equal(f.evaluated.length, 1);
   assert.equal(f.calls.filter(call => call === 'stage-public-candidate.mjs').length, 0);
   assert.ok(f.calls.includes('sync-cloudflare.mjs'));
+  assert.ok(f.calls.indexOf('sync-cloudflare.mjs') < f.calls.indexOf('pull-review-decisions.mjs'));
 });
 test('23時と6時は空キューでも通常処理し、6時起動の最初の工程より前に朝報告を作る', async t => {
   for (const at of [new Date('2026-10-20T14:00:00Z'), new Date('2026-10-20T21:00:00Z')]) {
@@ -397,7 +400,8 @@ test('次回起動では処理上限を超える既存の同期待ちも全件�
     return runner(options);
   } });
   assert.equal(second.synced, 2); assert.equal(second.syncBatch.count, 2);
-  assert.equal(groups.length, 1); assert.equal(groups[0].length, 2); assert.equal(f.evaluated.length, 2);
+  assert.equal(groups.length, 2); assert.equal(groups[0].length, 2); assert.equal(groups[1].length, 0);
+  assert.equal(f.evaluated.length, 2);
   assert.ok(second.articles.every(article => ['stageMs', 'evaluateMs', 'saveMs'].every(key =>
     Object.hasOwn(article.steps, key))));
   for (const article of second.articles) {

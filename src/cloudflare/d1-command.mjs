@@ -4,6 +4,23 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertPipelineLease } from '../operations/lease-guard.mjs';
 
+function responseDiagnostics(stdout) {
+  const starts = [...stdout.matchAll(/^\s*\[/gm)].map(match => match.index).reverse();
+  let parsedArrayCount = 0, emptyArrayCount = 0, failedItemCount = 0, nonSuccessItemCount = 0;
+  for (const start of starts) {
+    try {
+      const value = JSON.parse(stdout.slice(start));
+      if (!Array.isArray(value)) continue;
+      parsedArrayCount++;
+      if (!value.length) emptyArrayCount++;
+      failedItemCount += value.filter(item => item?.success === false).length;
+      nonSuccessItemCount += value.filter(item => item?.success !== true).length;
+    } catch { /* Record only shape/count information, never raw Wrangler output. */ }
+  }
+  return { stdoutBytes: Buffer.byteLength(stdout), lineCount: stdout.split('\n').length,
+    arrayCandidateCount: starts.length, parsedArrayCount, emptyArrayCount, failedItemCount, nonSuccessItemCount };
+}
+
 export function parseWranglerResponse(stdout) {
   // Wranglerのremote --fileは--json指定でもアップロード進捗を先に出す。
   // 最後までJSONとして解釈でき、全コマンドが成功した配列だけを採用する。
@@ -14,7 +31,7 @@ export function parseWranglerResponse(stdout) {
       if (Array.isArray(value) && value.length && value.every(item => item.success === true)) return value;
     } catch { /* 進捗表示や内側の配列を結果として採用しない */ }
   }
-  throw new SyntaxError('D1_INVALID_RESPONSE');
+  throw Object.assign(new SyntaxError('D1_INVALID_RESPONSE'), { diagnostics: responseDiagnostics(stdout) });
 }
 
 export async function executeD1(sql, { local = false, cwd = process.cwd() } = {}) {
@@ -35,8 +52,10 @@ export async function executeD1(sql, { local = false, cwd = process.cwd() } = {}
         const code = error.killed ? 'TIMEOUT' : /10000|401|403|authentication/i.test(evidence) ? 'AUTHENTICATION'
           : /ENOTFOUND|getaddrinfo|DNS/i.test(evidence) ? 'DNS' : /EPERM|EACCES/i.test(evidence) ? 'PERMISSION'
             : error instanceof SyntaxError ? 'INVALID_RESPONSE' : 'REMOTE_COMMAND';
-        if (attempt === 1 || code === 'AUTHENTICATION' && process.env.ARTICLE_PIPELINE_LEASE)
+        if (attempt === 1 || code === 'AUTHENTICATION' && process.env.ARTICLE_PIPELINE_LEASE) {
+          if (error instanceof SyntaxError) console.error(JSON.stringify({ code: `D1_COMMAND_FAILED:${code}`, diagnostics: error.diagnostics }));
           throw new Error(`D1_COMMAND_FAILED:${code}`);
+        }
         console.error('D1処理を5秒後に同じ方法で1回再試行します。');
         await new Promise(done => setTimeout(done, 5000));
       }
