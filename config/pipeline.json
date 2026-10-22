@@ -10,7 +10,7 @@
   "maxStagedArticles": 1,
   "workerOwner": "pipeline-01a148d0-cb57-73c0-9c6a-dea89cfdab7f",
   "heartbeatMs": 240000,
-  "watchdogStepMs": 720000,
+  "watchdogStepMs": 600000,
   "watchdogArticleMs": 1200000,
   "notificationMode": "luna_thread",
   "notificationThreadId": "01a148d0-cb57-73c0-9c6a-dea89cfdab7f"

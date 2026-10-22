@@ -318,6 +318,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     ? { step: 'ARTICLE_PROGRESS', startedAt: clock().toISOString(), site: activeArticle.site, url: activeArticle.url }
     : null;
   const recordStep = async (step, action, metadata = {}) => {
+    const parentStep = run.activeStep;
     const startedAt = clock().toISOString(), event = { step, status: 'running', startedAt, ...metadata };
     run.steps.push(event);
     run.activeStep = { step, startedAt, ...metadata };
@@ -325,12 +326,13 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     try {
       const result = await action(event);
       event.status = 'finished'; event.endedAt = clock().toISOString(); event.elapsedMs = Math.max(0, clock() - new Date(startedAt));
-      run.activeStep = restoreArticleProgress();
+      run.activeStep = parentStep?.step === 'ARTICLE_PROGRESS' ? restoreArticleProgress() : parentStep ?? restoreArticleProgress();
       await log();
       return result;
     } catch (error) {
       event.status = 'failed'; event.endedAt = clock().toISOString(); event.elapsedMs = Math.max(0, clock() - new Date(startedAt));
-      event.failureCode = safeFailure(error); run.activeStep = restoreArticleProgress();
+      event.failureCode = safeFailure(error);
+      run.activeStep = parentStep?.step === 'ARTICLE_PROGRESS' ? restoreArticleProgress() : parentStep ?? restoreArticleProgress();
       await log().catch(() => {});
       throw error;
     }
@@ -376,6 +378,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
   const checkpoint = reason => executionStatus('checkpoint', { baseDir: base, now: clock(), reason });
   const flushSync = async () => {
     if (!state) return;
+    const parentStep = run.activeStep;
     queue ??= await readJSON(join(base, 'discovery/evaluation-queue.json'), { items: [] });
     const ids = Object.keys(state.pendingSync);
     for (const id of ids) if (!run.articles.some(a => a.id === id && a.localSaved)) {
@@ -447,7 +450,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       syncEvent.status = batch.status === 'synced' ? 'finished' : 'failed';
       syncEvent.endedAt = batch.endedAt; syncEvent.elapsedMs = batch.elapsedMs;
       if (batch.failure) syncEvent.failureCode = batch.failure;
-      run.activeStep = null; await log().catch(() => {});
+      run.activeStep = parentStep ?? restoreArticleProgress(); await log().catch(() => {});
     }
   };
   try {
