@@ -61,7 +61,7 @@ D1へ本文全文・PNG・購入済み一覧・認証情報を送らない。運
 
 ## 手動確認と停止
 
-Nodeの例：`/Users/apple/Documents/ChatGPT/記事評価アプリ/.codex-runtime/pipeline/bin/node`。
+Nodeの例：`/Users/apple/Projects/記事評価アプリ/.codex-runtime/pipeline/bin/node`。
 
 - `node scripts/pipeline-run.mjs`：開始前は `NOT_ENABLED_YET` で終了する。
 - `node scripts/pipeline-run.mjs --once --max-articles=10 --stop-after-synced=5`：開始時刻を待たず1回だけ実行。指定した最大10候補の範囲で完成評価の保存5件に達したら記事処理を止め、最後にまとめて同期・照合する。本番データへ保存・同期する。

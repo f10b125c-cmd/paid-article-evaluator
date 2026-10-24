@@ -186,7 +186,7 @@ npm run night:status -- start
 
 詳細：[単一worker](verification/2026-10-17-single-worker-reentry.md)、[承認待ち](verification/2026-10-17-approval-and-reader-recovery.md)、[専用撮影](verification/2026-10-17-unattended-image-capture.md)、[再開確認](verification/2026-10-17-resumed-evaluation.md)。
 
-環境：作業場所は `/Users/apple/Documents/ChatGPT/記事評価アプリ`。package.jsonはNode24.xを要求する一方、この引き継ぎ確認のシェルはNode22.17.0だった。環境差は未解消。既存runtimeを確認し、勝手なインストール・アップグレードは行わない。
+環境：作業場所は `/Users/apple/Projects/記事評価アプリ`。package.jsonはNode24.xを要求する一方、この引き継ぎ確認のシェルはNode22.17.0だった。環境差は未解消。既存runtimeを確認し、勝手なインストール・アップグレードは行わない。
 
 ## 11. トークン消費と未採用の提案
 
@@ -204,7 +204,7 @@ npm run night:status -- start
 評価再開を依頼する際に使う短い文：
 
 ```text
-/Users/apple/Documents/ChatGPT/記事評価アプリ/HANDOVER.md を最初に読み、未評価分を引き継いで再開してください。
+/Users/apple/Projects/記事評価アプリ/HANDOVER.md を最初に読み、未評価分を引き継いで再開してください。
 最新のdocs/15・09・17・18と保存済みキュー・読取位置・D1照合状態を確認してください。
 評価はGPT-6 Luna、同時実行1本。実モデルを確認し、別チャットを勝手に並走させないでください。
 取得だけで終えず、評価・三ファイル保存・D1内容照合まで進めてください。セッション切替や6時報告は完了条件ではありません。
