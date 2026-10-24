@@ -1,0 +1,3 @@
+# 記事評価プロジェクト限定。管理ポリシー・現在のサンドボックスは維持する。
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
