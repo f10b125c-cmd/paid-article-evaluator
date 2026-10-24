@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, readdir, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, readdir, rm, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeContext, makeAnalysis } from './fixtures/evaluation-fiction.mjs';
@@ -63,6 +63,20 @@ test('同時保存でも同内容を二重に作らず、一時ファイルを�
     assert.equal(results[0].path, results[1].path);
     assert.equal((await readdir(join(baseDir, 'fiction', 'article-1'))).length, 1);
   } finally { await rm(baseDir, { recursive: true, force: true }); }
+});
+test('データルートの外部参照は許可し、実体側へ保存する', { skip: process.platform === 'win32' ? 'Windows実機のリンク作成権限は別途確認' : false }, async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'article-note-root-link-'));
+  const outside = await mkdtemp(join(tmpdir(), 'article-note-root-target-'));
+  const baseDir = join(parent, 'data');
+  try {
+    await symlink(outside, baseDir);
+    const result = await saveWritingNote({ baseDir, site: 'fiction', articleId: 'article-1',
+      analysisId: 'analysis-1', markdown: renderWritingNote(completed()) });
+    assert.equal(result.status, 'saved');
+    assert.equal(await realpath(result.path), await realpath(join(outside, 'fiction', 'article-1', 'analysis-1--v1.md')));
+    assert.deepEqual(await readdir(join(outside, 'fiction', 'article-1')), ['analysis-1--v1.md']);
+    assert.deepEqual(await readdir(parent), ['data']);
+  } finally { await rm(parent, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
 });
 test('タイトル由来の危険なパス・Windows予約名を保存IDに使わない', async () => {
   const baseDir = await mkdtemp(join(tmpdir(), 'article-note-path-'));

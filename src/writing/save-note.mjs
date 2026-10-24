@@ -24,8 +24,17 @@ async function existingHash(path) {
 export async function saveWritingNote({ baseDir, site, articleId, analysisId, markdown }) {
   if (!['brain', 'note', 'tips', 'fiction'].includes(site) || !safeId(articleId) || !safeId(analysisId)) throw new Error('INVALID_NOTE_ID');
   if (typeof markdown !== 'string' || !markdown.length || Buffer.byteLength(markdown, 'utf8') > 500_000) throw new Error('INVALID_NOTE_SIZE');
-  await directory(baseDir);
-  const root = await realpath(baseDir);
+  let root;
+  try { root = await realpath(baseDir); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    await mkdir(baseDir, { recursive: true, mode: 0o700 });
+    root = await realpath(baseDir);
+  }
+  // The data root may intentionally point outside the project (for example,
+  // outside iCloud Drive). Resolve it before enforcing the no-symlink rule on
+  // the per-site and per-article directories below.
+  await directory(root);
   await directory(join(root, site));
   const dir = join(root, site, articleId);
   await directory(dir);
