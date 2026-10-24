@@ -23,6 +23,19 @@ test('保存済み部分評価の未確認範囲が残るときは再採点せ�
  }
 });
 
+test('新規記事でも公開範囲または画像が未確認なら、モデルを呼ぶ前に評価を止める', async t => {
+ for (const mode of ['scope', 'images']) {
+  const f = await setup(t);
+  if (mode === 'scope') f.staged.coverage = 'partial_visible_text';
+  else f.staged.images[0] = { ordinal: 0, captureStatus: 'unavailable' };
+  await writeFile(f.stagedPath, JSON.stringify(f.staged));
+  let calls = 0;
+  await assert.rejects(evaluateStaged({ ...f, runner: async () => { calls++; throw Error('model must not run'); } }),
+    { code: mode === 'scope' ? 'PUBLIC_SCOPE_UNCONFIRMED' : 'PUBLIC_IMAGES_UNCONFIRMED' });
+  assert.equal(calls, 0);
+ }
+});
+
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1kAAAAASUVORK5CYII=','base64');
 async function setup(t) {
  const cwd=await mkdtemp(join(tmpdir(),'evaluation-test-'));t.after(()=>rm(cwd,{recursive:true,force:true}));

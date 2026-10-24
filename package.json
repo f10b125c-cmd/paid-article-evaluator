@@ -11,6 +11,7 @@
     "probe:source": "node scripts/source-probe.mjs",
     "collect:candidates": "node scripts/collect-candidates.mjs",
     "queue:evaluation": "node scripts/evaluation-queue.mjs",
+    "queue:requeue": "node scripts/requeue-queue-reason.mjs",
     "queue:pull-review-decisions": "node scripts/pull-review-decisions.mjs",
     "report:morning": "node scripts/report-morning-status.mjs",
     "read:public": "node scripts/read-public-candidate.mjs",

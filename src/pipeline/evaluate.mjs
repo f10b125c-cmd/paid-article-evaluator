@@ -107,11 +107,10 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
     return { status: 'evaluated', id: existing.id, inputPath, stagedPath: path, expectedSha256, repairOnly: true, publicComplete: true };
   }
   const identity = evaluationIdentity(staged, { id: existing?.id });
-  // A partial saved report cannot be replaced by another partial via --complete.
-  // Re-read on a later invocation, keeping the existing evaluation and avoiding
-  // another model call until the remaining public scope/images are confirmed.
-  if (existing && !evaluationCompletion(identity).complete)
-    throw pipelineError(identity.source.scopeStatus !== 'verified_public' ? 'PUBLIC_SCOPE_UNCONFIRMED' : 'PUBLIC_IMAGES_UNCONFIRMED');
+  // Scope and image completeness are source facts, so reject an incomplete
+  // stage before spending model tokens, whether or not a report exists yet.
+  if (identity.source.scopeStatus !== 'verified_public') throw pipelineError('PUBLIC_SCOPE_UNCONFIRMED');
+  if (identity.source.unreadImageCount !== 0) throw pipelineError('PUBLIC_IMAGES_UNCONFIRMED');
   const imagePaths = [], imageInventory = [];
   for (const image of staged.images) {
     const attached = [];

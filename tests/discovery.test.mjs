@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendUniqueListings, canonicalArticleUrl, canonicalFavoriteUrl, chooseListings, discoveryLimitReached, mergeDiscovery, normalizeListing } from '../src/discovery/model.mjs';
 import { buildDiscoverySync } from '../src/cloudflare/sync-sql.mjs';
-import { applyReviewDecision, markArticleIneligible, nextPending, queueCounts, queueView, refreshEvaluationQueue } from '../src/discovery/evaluation-queue.mjs';
+import { applyReviewDecision, markArticleIneligible, nextPending, queueCounts, queueView, refreshEvaluationQueue, requeueNeedsFix } from '../src/discovery/evaluation-queue.mjs';
 
 const item = (site, n) => ({ site, url: `https://${site === 'brain' ? 'brain-market.com' : site === 'note' ? 'note.com' : 'tips.jp'}${site === 'note' ? `/writer/n/${n}` : `/u/writer/a/${n}`}`,
   title: `記事${n}`, genre: 'SNS運用' });
@@ -17,6 +17,26 @@ test('公開記事URLだけを候補にし、追跡クエリを除く', () => {
   assert.equal(canonicalFavoriteUrl('https://example.com/writer/n/article'), null);
   assert.equal(normalizeListing('brain', { href: 'https://brain-market.com/u/name/a/id', title: '記事タイトル', text: 'ビジネス\n記事タイトル\n¥980\n¥1,980' }).priceJPY, null);
   assert.equal(normalizeListing('brain', { href: 'https://brain-market.com/u/name/a/id', title: '記事タイトル', text: 'ビジネス\n記事タイトル\n50%還元 ¥980' }).priceJPY, null);
+});
+
+test('同じ理由で5回以上失敗した記事は要修正として評価待ちに残り、理由指定で回数をリセットして戻せる', () => {
+  const entry = { ...item('note', 'needs-fix'), status: 'pending', processingBlocker: {
+    status: 'OPEN', source: 'execution_error', evidence: 'EVALUATE:PUBLIC_SCOPE_UNCONFIRMED', failureCount: 8,
+    observedAt: '2026-10-20T23:00:00.000Z', retryAfter: '2026-10-21T05:00:00.000Z' } };
+  const queue = refreshEvaluationQueue({ items: [entry] }, null, [], '2026-10-21T06:00:00.000Z');
+  assert.equal(queue.items[0].status, 'pending');
+  assert.equal(queue.items[0].processingBlocker.status, 'NEEDS_FIX');
+  assert.equal(queue.items[0].processingBlocker.failureCount, 8);
+  assert.equal(queue.items[0].processingBlocker.retryAfter, undefined);
+  assert.equal(nextPending(queue, 10).length, 0);
+  assert.equal(queueCounts(queue).note.pending, 1);
+  assert.equal(requeueNeedsFix(queue, 'EVALUATE:PUBLIC_SCOPE_UNCONFIRMED', new Date('2026-10-21T07:00:00.000Z')), 1);
+  assert.equal(queue.items[0].status, 'pending');
+  assert.equal(queue.items[0].processingBlocker.status, 'OPEN');
+  assert.equal(queue.items[0].processingBlocker.failureCount, 0);
+  assert.equal(queue.items[0].processingBlocker.retryAfter, '2026-10-21T07:00:00.000Z');
+  assert.equal(nextPending(queue, 10).length, 1);
+  assert.throws(() => requeueNeedsFix(queue, 'invalid'), { message: 'INVALID_REQUEUE_REASON' });
 });
 
 test('複数検索語の候補を交互に採用し、20件まで重複なく残す', () => {

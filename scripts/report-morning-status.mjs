@@ -83,6 +83,24 @@ function summarizeDeferredRetries(queue, now) {
   return [...groups.values()].sort((a, b) => b.count - a.count);
 }
 
+function summarizeRequiredFixes(queue) {
+  const groups = new Map();
+  for (const entry of queue.items ?? []) {
+    const blocker = entry.processingBlocker;
+    if (!['pending', 'needs_review'].includes(entry.status) || blocker?.status !== 'NEEDS_FIX'
+      || !/^(?:STAGE|EVALUATE|RUN):[A-Z][A-Z0-9_]+$/.test(blocker.evidence ?? '')) continue;
+    const group = groups.get(blocker.evidence) ?? { reason: blocker.evidence, count: 0, articles: [] };
+    group.count++;
+    group.articles.push({ url: entry.url, failureCount: blocker.failureCount,
+      observedAt: blocker.observedAt, ...(blocker.readerStage ? { readerStage: blocker.readerStage } : {}) });
+    groups.set(blocker.evidence, group);
+  }
+  return [...groups.values()].map(group => ({ ...group, articles: group.articles
+    .sort((a, b) => (b.failureCount ?? 0) - (a.failureCount ?? 0)
+      || String(b.observedAt ?? '').localeCompare(String(a.observedAt ?? '')) || a.url.localeCompare(b.url)).slice(0, 5) }))
+    .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
+}
+
 // 毎朝の「保留」は処理未完了を指す。購入判定のholdとは別に集計する。
 export function buildMorningStatus({ discovery, queue, reportStates = new Map(), now = new Date() }) {
   const byUrl = new Map((queue.items ?? []).map(item => [item.url, item]));
@@ -138,7 +156,7 @@ export function buildMorningStatus({ discovery, queue, reportStates = new Map(),
     summarizeReasons((queue.items ?? []).filter(item => item.site === site && ['pending', 'needs_review'].includes(item.status)
       && !allCurrent.has(item.url)), reportStates)]));
   return { collectedAt: discovery.observedAt, observedAt: new Date(now).toISOString(), rows, warnings, overlap, carryover,
-    holdReasons, carryoverReasons, deferredRetries: summarizeDeferredRetries(queue, now) };
+    holdReasons, carryoverReasons, deferredRetries: summarizeDeferredRetries(queue, now), requiredFixes: summarizeRequiredFixes(queue) };
 }
 
 function jst(value) {
@@ -193,6 +211,18 @@ export function formatMorningStatus(status) {
     const total = status.deferredRetries.reduce((sum, group) => sum + group.count, 0);
     text.push('', `同じ理由で後回し・自動再挑戦待ち：${total}件（${status.deferredRetries.map(group => `${group.reason} ${group.count}件`).join('／')}）`,
       `次回再挑戦：${jst(status.deferredRetries.map(group => group.nextAt).sort()[0])} JST以降`);
+  }
+  if (status.requiredFixes?.length) {
+    text.push('', '要修正（評価待ちに残り、対象外ではありません）：');
+    for (const group of status.requiredFixes) {
+      text.push(`- ${group.reason}：${group.count}件`);
+      for (const article of group.articles) {
+        const details = [`失敗${article.failureCount}回`, `最終失敗${jst(article.observedAt)} JST`];
+        if (article.readerStage) details.push(`読取段階${article.readerStage}`);
+        text.push(`  - ${article.url}｜${details.join('｜')}`);
+      }
+      if (group.count > group.articles.length) text.push(`  - 他${group.count - group.articles.length}件`);
+    }
   }
   if (status.overlap) text.push('', `新着・人気の重複${status.overlap}件は両枠に計上（評価はURLごとに1回）。`);
   if (status.warnings.length) text.push('', '要確認：', ...status.warnings.map(warning => `- ${warning}`));

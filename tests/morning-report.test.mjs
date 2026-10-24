@@ -118,6 +118,26 @@ test('同じ理由で2回続けて保留した記事を、理由別・再挑戦�
  assert.match(formatMorningStatus(status),/次回再挑戦：2026-10-16 11:00 JST以降/);
 });
 
+test('要修正を理由別に集計し、最後の失敗と読取段階を上位5件まで表示する', () => {
+  const items = Array.from({ length: 7 }, (_, n) => ({ site: 'note', url: url(`fix-${n}`), status: 'pending',
+    processingBlocker: { status: 'NEEDS_FIX', evidence: 'EVALUATE:PUBLIC_SCOPE_UNCONFIRMED', failureCount: 5 + n,
+      observedAt: `2026-10-15T${String(10 + n).padStart(2, '0')}:00:00Z`, ...(n === 6 ? { readerStage: 'scope_capture' } : {}) } }));
+  items.push({ site: 'brain', url: 'https://brain-market.com/u/writer/a/image-fix', status: 'pending',
+    processingBlocker: { status: 'NEEDS_FIX', evidence: 'EVALUATE:PUBLIC_IMAGES_UNCONFIRMED', failureCount: 5,
+      observedAt: '2026-10-15T20:00:00Z' } });
+  const status = buildMorningStatus({ discovery: discovery([]), queue: queue(items), now: '2026-10-15T21:00:00Z' });
+  assert.deepEqual(status.requiredFixes.map(group => [group.reason, group.count, group.articles.length]), [
+    ['EVALUATE:PUBLIC_SCOPE_UNCONFIRMED', 7, 5], ['EVALUATE:PUBLIC_IMAGES_UNCONFIRMED', 1, 1],
+  ]);
+  const output = formatMorningStatus(status);
+  assert.match(output, /要修正（評価待ちに残り、対象外ではありません）/);
+  assert.match(output, /EVALUATE:PUBLIC_SCOPE_UNCONFIRMED：7件/);
+  assert.match(output, /他2件/);
+  assert.match(output, /失敗11回/);
+  assert.match(output, /読取段階scope_capture/);
+  assert.match(output, /EVALUATE:PUBLIC_IMAGES_UNCONFIRMED：1件/);
+});
+
 test('成功した評価に古い停止理由が残っていても保留理由には使わない', () => {
   const status = buildMorningStatus({ discovery: discovery(['done']), queue: queue([
     { site: 'note', url: url('done'), reportId: 'done', status: 'evaluated', processingBlocker: {

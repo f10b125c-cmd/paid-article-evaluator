@@ -2,6 +2,7 @@ import { canonicalArticleUrl } from './model.mjs';
 import { evaluationCompletion } from '../reports/completion.mjs';
 
 const sites = ['brain', 'note', 'tips'];
+export const requiredFixFailureLimit = 5;
 
 const retainedStatuses = new Set(['needs_review', 'ineligible', 'dismissed']);
 
@@ -30,6 +31,32 @@ export function markArticleIneligible(entry, reason, observedAt) {
   return entry;
 }
 export const markArticleDeleted = (entry, observedAt) => markArticleIneligible(entry, 'deleted', observedAt);
+
+export function markRepeatedFailureNeedsFix(entry) {
+  const blocker = entry?.processingBlocker;
+  if (!['pending', 'needs_review'].includes(entry?.status) || blocker?.status !== 'OPEN'
+    || !Number.isSafeInteger(blocker.failureCount) || blocker.failureCount < requiredFixFailureLimit
+    || !/^(?:STAGE|EVALUATE|RUN):[A-Z][A-Z0-9_]+$/.test(blocker.evidence ?? '')) return false;
+  blocker.status = 'NEEDS_FIX';
+  delete blocker.retryAfter;
+  return true;
+}
+
+export function requeueNeedsFix(queue, evidence, now = new Date()) {
+  if (!/^(?:STAGE|EVALUATE|RUN):[A-Z][A-Z0-9_]+$/.test(evidence ?? '')) throw new Error('INVALID_REQUEUE_REASON');
+  const retryAfter = new Date(now).toISOString();
+  let count = 0;
+  for (const entry of queue.items ?? []) {
+    const blocker = entry.processingBlocker;
+    if (!['pending', 'needs_review'].includes(entry.status) || blocker?.status !== 'NEEDS_FIX' || blocker.evidence !== evidence) continue;
+    blocker.status = 'OPEN';
+    blocker.failureCount = 0;
+    blocker.retryAfter = retryAfter;
+    blocker.requeuedAt = retryAfter;
+    count++;
+  }
+  return count;
+}
 
 // 取得済み候補はテーマとの関連性にかかわらず評価対象にする。
 export function refreshEvaluationQueue(previous, discovery, reports, runAt, { reportStates, batches = [] } = {}) {
@@ -93,6 +120,7 @@ export function refreshEvaluationQueue(previous, discovery, reports, runAt, { re
     if (['pending', 'needs_review'].includes(entry.status) && recoveredExclusion
       && entry.processingBlocker?.source === 'execution_error')
       markArticleIneligible(entry, recoveredExclusion, entry.processingBlocker.observedAt ?? runAt);
+    else markRepeatedFailureNeedsFix(entry);
   }
   const items = [...entries.values()].sort((a, b) => {
     const rank = { pending: 0, ineligible: 1, evaluated: 2 };
@@ -114,7 +142,7 @@ export function nextPending(queue, limit = 10) {
   const next = [];
   for (let rank = 0; rank <= 3 && next.length < limit; rank++) {
     const groups = sites.map(site => queue.items.filter(item => item.site === site && priority(item) === rank
-      && ['pending', 'needs_review'].includes(item.status)).sort((a, b) =>
+      && ['pending', 'needs_review'].includes(item.status) && item.processingBlocker?.status !== 'NEEDS_FIX').sort((a, b) =>
       (rank === 2 ? Number(Boolean(a.reportId)) - Number(Boolean(b.reportId)) : 0) || a.firstSeenAt.localeCompare(b.firstSeenAt)));
     while (next.length < limit && groups.some(group => group.length)) {
       for (const group of groups) {

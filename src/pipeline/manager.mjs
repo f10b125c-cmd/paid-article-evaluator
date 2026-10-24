@@ -6,7 +6,7 @@ import { assertPipelineLease } from '../operations/lease-guard.mjs';
 import { atomicJSON, readJSON, readBatch, listBatches, dueBatchDate, tokyoDay } from '../operations/batches.mjs';
 import { executionStatus } from '../operations/execution.mjs';
 import { listReports, loadReportStates, recoverReportRevisions } from '../reports/report-store.mjs';
-import { refreshEvaluationQueue, nextPending, markArticleIneligible } from '../discovery/evaluation-queue.mjs';
+import { refreshEvaluationQueue, nextPending, markArticleIneligible, markRepeatedFailureNeedsFix, requiredFixFailureLimit } from '../discovery/evaluation-queue.mjs';
 import { evaluationCompletion } from '../reports/completion.mjs';
 import { buildMorningStatus, formatMorningStatus } from '../../scripts/report-morning-status.mjs';
 import { evaluateStaged, saveEvaluated, loadPipelineConfig, pipelineError } from './evaluate.mjs';
@@ -77,6 +77,7 @@ export function fatalTransition(previous, code, now = new Date()) {
 // Technical holds remain pending. Delay repeated reading/evaluation failures so
 // they cannot consume every hourly article slot ahead of untouched candidates.
 export function retryDue(entry, now = new Date()) {
+  if (entry?.processingBlocker?.status === 'NEEDS_FIX') return false;
   const date = Date.parse(entry?.processingBlocker?.retryAfter);
   return entry?.processingBlocker?.status !== 'OPEN' || !Number.isFinite(date) || now.getTime() >= date;
 }
@@ -94,10 +95,11 @@ export function technicalRetry(previous, { step, code, now = new Date() }) {
   if (!retryable || fatalCodes.has(code) || /RUN_LEASE|PIPELINE_TIME_LIMIT|PIPELINE_SYNC_RESERVE|STAGING_CAPACITY/.test(code)) return {};
   const evidence = `${step}:${code}`;
   const previousCount = previous?.status === 'OPEN' && previous.evidence === evidence ? previous.failureCount : 0;
-  const failureCount = Number.isSafeInteger(previousCount) && previousCount > 0 ? Math.min(previousCount + 1, 1000) : 1;
-  // After two consecutive identical failures, move the article behind fresh
-  // work for six hours. Later retries back off up to one day, then resume
-  // automatically; a successful save resolves the blocker immediately.
+  const failureCount = Number.isSafeInteger(previousCount) && previousCount > 0
+    ? Math.min(previousCount + 1, requiredFixFailureLimit) : 1;
+  if (failureCount >= requiredFixFailureLimit) return { failureCount, needsFix: true };
+  // Delay repeated failures behind fresh work, then stop automatic retries at
+  // the required-fix threshold. A successful save resolves the blocker.
   const delayHours = failureCount === 1 ? 1 : Math.min(24, 6 * (2 ** Math.min(failureCount - 2, 2)));
   const delayMs = delayHours * 3600_000;
   return { failureCount, retryAfter: new Date(now.getTime() + delayMs).toISOString() };
@@ -577,17 +579,18 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
       const previous = entry.processingBlocker;
       const previousCount = previous?.status === 'OPEN' && previous.evidence === 'RUN:PROCESS_INTERRUPTED'
         && Number.isSafeInteger(previous.failureCount) ? previous.failureCount : 0;
-      const failureCount = Math.max(previousCount + 1, recoveredActive.consecutiveInterruptions ?? 1, 1);
+      const failureCount = Math.min(Math.max(previousCount + 1, recoveredActive.consecutiveInterruptions ?? 1, 1), requiredFixFailureLimit);
       const delayHours = failureCount === 1 ? 1 : Math.min(24, 6 * (2 ** Math.min(failureCount - 2, 2)));
-      entry.processingBlocker = { code: 'previous_run_interrupted', status: 'OPEN', source: 'execution_error',
-        evidence: 'RUN:PROCESS_INTERRUPTED', observedAt: clock().toISOString(), failureCount,
-        retryAfter: new Date(clock().getTime() + delayHours * 3600_000).toISOString() };
+      entry.processingBlocker = { code: 'previous_run_interrupted', status: failureCount >= requiredFixFailureLimit ? 'NEEDS_FIX' : 'OPEN',
+        source: 'execution_error', evidence: 'RUN:PROCESS_INTERRUPTED', observedAt: clock().toISOString(), failureCount,
+        ...(failureCount < requiredFixFailureLimit ? { retryAfter: new Date(clock().getTime() + delayHours * 3600_000).toISOString() } : {}) };
       if (entry.status !== 'evaluated' && entry.status !== 'ineligible') entry.status = 'pending';
       run.interruptedArticleHold = { site: recoveredActive.site, url: recoveredActive.url,
         reason: '前回の実行中断', failureCount, retryAfter: entry.processingBlocker.retryAfter };
       if (recoveredActive.phase !== 'save') selected.add(recoveredActive.url);
     }
     for (const entry of queue.items) {
+      markRepeatedFailureNeedsFix(entry);
       const retryAfter = repeatedFailureRetryAfter(entry.processingBlocker);
       if (retryAfter) entry.processingBlocker.retryAfter = retryAfter;
     }
@@ -722,10 +725,13 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
           article.status = 'held'; article.failure = { step, code, attempts: error.attempts ?? 1,
             ...(error.readerStage ? { readerStage: error.readerStage } : {}) };
         }
-        if (entry && article.failure) entry.processingBlocker = { code: fatalCodes.has(code) ? code.toLowerCase() : 'pipeline_error',
-          status: 'OPEN', source: 'execution_error', evidence: `${step}:${code}`, observedAt: clock().toISOString(),
-          ...(error.readerStage ? { readerStage: error.readerStage } : {}),
-          ...technicalRetry(entry.processingBlocker, { step, code, now: clock() }) };
+        if (entry && article.failure) {
+          const retry = technicalRetry(entry.processingBlocker, { step, code, now: clock() });
+          const { needsFix, ...retryFields } = retry;
+          entry.processingBlocker = { code: fatalCodes.has(code) ? code.toLowerCase() : 'pipeline_error',
+            status: needsFix ? 'NEEDS_FIX' : 'OPEN', source: 'execution_error', evidence: `${step}:${code}`, observedAt: clock().toISOString(),
+            ...(error.readerStage ? { readerStage: error.readerStage } : {}), ...retryFields };
+        }
         if (state.active?.phase === 'save') {
           if (staleSaveInputs.has(code)) await rm(join(cwd, '.codex-runtime/incoming', `${state.active.evaluation.id}.json`), { force: true });
           else state.deferredSaves[state.active.articleId] = state.active;

@@ -532,11 +532,12 @@ test('保存の再開時に古い評価JSONと判明した場合も破棄し、�
  await runPipeline(f);assert.equal(f.evaluated.length,2);
 });
 
-test('読取・評価の技術的保留は1/2/4/8/16/24時間で再試行し、認証・利用枠・同期は次起動のまま',()=>{
- let previous;const hours=[];
- for(let i=0;i<7;i++){const next=technicalRetry(previous,{step:'STAGE',code:'HTTP_404',now});hours.push((Date.parse(next.retryAfter)-now)/3600000);previous={...next,status:'OPEN',evidence:'STAGE:HTTP_404'};}
- assert.deepEqual(hours,[1,6,12,24,24,24,24]);
- const entry={processingBlocker:previous};assert.equal(retryDue(entry,now),false);assert.equal(retryDue(entry,new Date(previous.retryAfter)),true);
+test('同じ技術的失敗は4回まで遅延再試行し、5回目で要修正に止める',()=>{
+ let previous;const hours=[],counts=[];
+ for(let i=0;i<5;i++){const next=technicalRetry(previous,{step:'STAGE',code:'TIMEOUT',now});counts.push(next.failureCount);hours.push(next.retryAfter?(Date.parse(next.retryAfter)-now)/3600000:null);previous={...next,status:next.needsFix?'NEEDS_FIX':'OPEN',evidence:'STAGE:TIMEOUT'};}
+ assert.deepEqual(counts,[1,2,3,4,5]);assert.deepEqual(hours,[1,6,12,24,null]);assert.equal(previous.needsFix,true);
+ const entry={processingBlocker:{...previous}};assert.equal(retryDue(entry,now),false);assert.equal(retryDue({processingBlocker:{...previous,status:'OPEN',retryAfter:new Date(now.getTime()-1).toISOString()}},now),true);
+ assert.equal(retryDue({processingBlocker:{...previous,status:'NEEDS_FIX'}},new Date(now.getTime()+1000*3600*24*365)),false);
  assert.equal(retryDue({processingBlocker:{status:'OPEN',retryAfter:'invalid'}},now),true);
  assert.equal(retryDue({processingBlocker:{...previous,status:'RESOLVED'}},now),true);
  for(const [step,code] of [['EVALUATE','AUTHENTICATION'],['EVALUATE','USAGE_LIMIT'],['EVALUATE','MODEL_UNAVAILABLE'],['STAGE','STAGING_CAPACITY'],['SYNC','SYNC_FAILED'],['STAGE','RUN_LEASE_NOT_OWNED']])
@@ -589,6 +590,22 @@ test('STAGEのTIMEOUTは読取段階を記録して同じ起動で再読取し�
  assert.equal(result.articles[0].failure.readerStage,'boundary_wait');
  const entry=(await readJSON(join(f.cwd,'.app-data/discovery/evaluation-queue.json'))).items[0];
  assert.equal(entry.processingBlocker.readerStage,'boundary_wait');
+});
+test('同じ記事が5起動続けて同じ理由で失敗したら評価待ちのまま後回しを停止する',async t=>{
+ const f=await setup(t,1);let instant=new Date(now),attempts=0;
+ const runner=async options=>options.args[0].endsWith('/stage-public-candidate.mjs')
+  ?(attempts++,{code:1,stdout:'',stderr:JSON.stringify({code:'TIMEOUT',stage:'boundary_wait'}),elapsedMs:1})
+  :f.runner(options);
+ for(let n=0;n<5;n++){
+  await runPipeline({...f,clock:()=>new Date(instant),runner,maxArticles:1});
+  const entry=(await readJSON(join(f.cwd,'.app-data/discovery/evaluation-queue.json'))).items[0];
+  assert.equal(entry.status,'pending');assert.equal(entry.processingBlocker.failureCount,n+1);
+  if(n<4)instant=new Date(entry.processingBlocker.retryAfter);
+ }
+ const stopped=(await readJSON(join(f.cwd,'.app-data/discovery/evaluation-queue.json'))).items[0];
+ assert.equal(stopped.processingBlocker.status,'NEEDS_FIX');assert.equal(stopped.processingBlocker.retryAfter,undefined);
+ const next=await runPipeline({...f,clock:()=>new Date(instant),runner,maxArticles:1});
+ assert.equal(attempts,5);assert.equal(next.articles.length,0);
 });
 test('先頭3件が保留でも、次起動は未試行の記事へ進み、保留記事を不要判断や完了にしない',async t=>{
  const f=await setup(t,6);const blocked=new Set(f.items.slice(0,3).map(item=>item.url));
