@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicJSON, readJSON, tokyoDay } from '../operations/batches.mjs';
@@ -9,7 +9,7 @@ import { notificationAction } from './notifications.mjs';
 import { prepareMorning, refreshMorningUsageReport } from './manager.mjs';
 import { runCommand } from './command.mjs';
 
-const dispatchPrompt = '通知キューに未配信または配信確認待ちがあります。既存の通知専用手順をこの1ターンで実行し、必要な通知を日本語で報告してください。各通知の本文は最終回答にそのまま含め、本文・記事ファイル・画像は開かず、取得・読取・評価・保存・D1同期は行わないでください。今回の最終回答には既存手順で指定された配信確認コメントを付けてください。今回の回答を送信済みにするsent操作は行わないでください。完了した最終回答をこの起動元が照合してからsentにします。あわせて .codex-runtime/pipeline/schedule.json と runs/*.json のメタデータだけを読み、enabledFrom以後の最初の実行について、開始・終了時刻、状態、処理件数、保存・同期件数、工程時間、評価使用量、失敗コードを報告してください。';
+const dispatchPrompt = rows => `この既存スレッドの最終回答に、以下の各通知本文を文字どおりコピーしてください。BEGIN/ENDの区切り行は回答に含めず、その内側の本文だけを一字一句同じ順番・改行・句読点で出力します。要約、言い換え、再生成、コードフェンス、前置き、見出しの追加は禁止です。各本文の直後に対応する配信確認マーカーをそのまま出してください。出力前に全文を見比べて、1文字でも違う場合は修正してください。記事ファイル・画像・通知DB・他のプロジェクトファイルは開かず、取得・読取・評価・保存・同期・通知状態変更は行わないでください。過去の会話にある別日の報告依頼は実行しないでください。\n\n${rows.map(row => `----- BEGIN NOTIFICATION ${row.id} -----\n${row.body}\n----- END NOTIFICATION ${row.id} -----\n${markerFor(row)}`).join('\n\n')}`;
 const safeCode = error => /^[A-Z][A-Z0-9_]{2,100}$/.test(error?.code ?? error?.message ?? '')
   ? (error.code ?? error.message) : 'NOTIFICATION_RESUME_FAILED';
 const markerFor = row => `<!-- pipeline-notification id=${row.id} claim=${row.claimId} sha256=${row.bodySha} -->`;
@@ -36,6 +36,9 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
     const queue = await notificationAction('peek', { cwd, now });
     const claimedCountBefore = queue.claimed.length, pendingCountBefore = queue.pendingCount;
     if (!pendingCountBefore && !claimedCountBefore) return { status: 'idle', day, pendingCount: 0, claimedCount: 0 };
+    const claimed = queue.claimed.length ? queue.claimed
+      : (await notificationAction('claim', { cwd, now })).delivery;
+    if (!claimed.length) throw pipelineError('NOTIFICATION_CLAIM_MISSING');
 
     const previous = await readJSON(receiptPath);
     if (previous?.status === 'running') {
@@ -50,9 +53,12 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
 
     tempDir = await mkdtemp(join(tmpdir(), 'pipeline-notification-resume-'));
     const outputPath = join(tempDir, 'last-message.txt');
+    const writableRuntime = await realpath(runtime);
     const result = await runner({ executable: config.codexBinary,
-      args: ['exec', 'resume', '--json', '--model', config.model, '--output-last-message', outputPath,
-        config.notificationThreadId, dispatchPrompt], cwd, timeoutMs: 300_000 });
+      args: ['exec', 'resume', '--json', '--model', config.model,
+        '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify([writableRuntime])}`,
+        '--output-last-message', outputPath,
+        config.notificationThreadId, dispatchPrompt(claimed)], cwd, timeoutMs: 300_000 });
     if (result.code !== 0 || result.timedOut || result.outputLimit)
       throw pipelineError('NOTIFICATION_RESUME_FAILED');
     let finalAnswer;

@@ -144,7 +144,7 @@ export function readPublicDom({ site, boundary }) {
       }
     }
     if (problem) {
-      if (site === 'brain' && problem === 'fade_overlap') {
+      if (site === 'brain' && ['fade_overlap', 'clipped_horizontal', 'clipped_vertical'].includes(problem)) {
         if (selectionBlocked(unit)) return fail('COPY_GUARD_SUSPECTED');
         visualScopeUnits.push([...root.children].indexOf(unit));
       }

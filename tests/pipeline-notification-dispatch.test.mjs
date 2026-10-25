@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dispatchPendingNotifications } from '../src/pipeline/notification-dispatch.mjs';
-import { notificationAction, enqueueNotification } from '../src/pipeline/notifications.mjs';
+import { notificationAction, enqueueNotification, ensurePrivateDatabaseFile } from '../src/pipeline/notifications.mjs';
 import { loadPipelineConfig } from '../src/pipeline/evaluate.mjs';
 import { buildNotificationLaunchAgent, notificationLaunchdLabel, buildLaunchAgent } from '../src/pipeline/launchd.mjs';
 import { atomicJSON } from '../src/operations/batches.mjs';
@@ -16,18 +16,38 @@ async function setup(t) {
   return { cwd, config: await loadPipelineConfig(cwd), now: new Date('2026-10-19T21:10:00Z') };
 }
 
+test('通知DBがすでに0600ならACL環境でもchmodを試さない', async () => {
+  let chmodCalls = 0;
+  await ensurePrivateDatabaseFile('/application-support/notifications.sqlite', {
+    statFile: async () => ({ mode: 0o100600 }),
+    chmodFile: async () => { chmodCalls++; throw Object.assign(new Error('denied'), { code: 'EPERM' }); },
+  });
+  assert.equal(chmodCalls, 0);
+});
+
+test('新規通知DBの権限が広い場合は0600へ絞る', async () => {
+  const calls = [];
+  await ensurePrivateDatabaseFile('/tmp/notifications.sqlite', {
+    statFile: async () => ({ mode: 0o100644 }),
+    chmodFile: async (...args) => calls.push(args),
+  });
+  assert.deepEqual(calls, [['/tmp/notifications.sqlite', 0o600]]);
+});
+
 function resumeRunner(f, { omitEvidence = false, answerInStdout = false, answerCapture = value => {} } = {}) {
   return async options => {
     assert.equal(options.executable, f.config.codexBinary);
     assert.deepEqual(options.args.slice(0, 3), ['exec', 'resume', '--json']);
     assert.equal(options.args.at(-2), f.config.notificationThreadId);
     assert.equal(options.args[options.args.indexOf('--model') + 1], 'gpt-6-luna');
-    assert.match(options.args.at(-1), /既存の通知専用手順をこの1ターンで実行/);
+    assert.match(options.args.at(-1), /BEGIN\/ENDの区切り行は回答に含めず/);
+    assert.match(options.args.at(-1), /要約、言い換え、再生成/);
     const delivery = await notificationAction('claim', { cwd: f.cwd, now: f.now });
     const rows = [...delivery.claimed, ...delivery.delivery];
     const answer = omitEvidence ? '通知を確認しましたが、今回は配信記録を出しません。' : rows
       .map(row => `${row.body}\n<!-- pipeline-notification id=${row.id} claim=${row.claimId} sha256=${row.bodySha} -->`).join('\n\n');
     answerCapture(answer);
+    for (const row of rows) assert.ok(options.args.at(-1).includes(row.body));
     const outputPath = options.args[options.args.indexOf('--output-last-message') + 1];
     await writeFile(outputPath, answerInStdout ? 'CLI final-answer file differs' : answer);
     return { code: 0, stdout: answerInStdout ? JSON.stringify({ type: 'agentMessage', phase: 'final_answer', text: answer }) : '', stderr: '', elapsedMs: 3 };
@@ -70,7 +90,8 @@ test('resumeが失敗したときは通知をsentにせず、失敗記録を残�
   const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'fatal-test', kind: 'fatal', body: '架空のエラー通知' });
   await assert.rejects(dispatchPendingNotifications({ ...f, runner: async () => ({ code: 1, stderr: 'unavailable' }) }), { code: 'NOTIFICATION_RESUME_FAILED' });
   const queue = await notificationAction('peek', { cwd: f.cwd });
-  assert.equal(queue.pendingCount, 1); assert.equal(queue.claimed.length, 0);
+  assert.equal(queue.pendingCount, 0); assert.equal(queue.claimed.length, 1);
+  assert.equal(queue.claimed[0].id, 'fatal-test');
   const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8'));
   assert.equal(receipt.status, 'failed');
 });

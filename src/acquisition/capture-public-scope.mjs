@@ -11,9 +11,10 @@ const signature = value => JSON.stringify([value.status, value.title, value.bloc
 // source URLs, CSS changes, or paid endpoints are used.
 export async function capturePublicScope(page, { site, boundary, extraction }) {
   const indices = extraction?.visualScopeUnits;
+  const capturableReasons = new Set(['fade_overlap', 'clipped_horizontal', 'clipped_vertical']);
   if (site !== 'brain' || extraction?.status !== 'extracted' || !Array.isArray(indices) || !indices.length
     || indices.some(i => !Number.isInteger(i) || i < 0) || indices.length !== extraction.omittedUnits
-    || Object.keys(extraction.omittedReasons ?? {}).some(code => code !== 'fade_overlap')) throw Error('PUBLIC_SCOPE_NOT_CAPTURABLE');
+    || Object.keys(extraction.omittedReasons ?? {}).some(code => !capturableReasons.has(code))) throw Error('PUBLIC_SCOPE_NOT_CAPTURABLE');
   const directory = await mkdtemp(join(tmpdir(), 'article-public-scope-')); await chmod(directory, 0o700);
   try {
     const parts = [];

@@ -58,9 +58,26 @@ test('撮影中に購入境界が変わった場合は残りを処理せず失�
   page.screenshot = async opts => { const result = await screenshot(opts); await page.locator('h2').evaluate(e => e.textContent = '構造が変わった'); return result; };
   await assert.rejects(capturePublicScope(page, options), /PUBLIC_SCOPE_CHANGED/);
 });
-test('フェード以外の欠落や、PNGの証拠がないpixel完了指定を受け入れない', async t => {
+test('Brainの横方向クリップは見えている範囲だけを撮影して補完できる', async t => {
+  const { chromium } = loadPlaywright(), browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  await page.setContent(`<style>body{margin:0}.body{position:relative;margin:20px;width:600px;height:1200px;overflow:hidden}
+    ._line_fixture{width:900px;height:100px;background:#ddd}._purchase_info_header_fixture{height:40px}
+    ._container_block_fixture{height:100px}</style><div class="body"><div class="_line_fixture">公開範囲の一部だけが横にはみ出す。</div>
+    <div class="_purchase_info_header_fixture">ここから先は</div><div class="_container_block_fixture"><span class="_price_fixture">¥980</span></div></div>`);
+  const extraction = await page.evaluate(readPublicDom, { site: 'brain', boundary: 'ここから先は' });
+  assert.equal(extraction.status, 'extracted');
+  assert.deepEqual(extraction.omittedReasons, { clipped_horizontal: 1 });
+  assert.equal(extraction.visualScopeUnits.length, 1);
+  const captured = await capturePublicScope(page, { site: 'brain', boundary: 'ここから先は', extraction });
+  t.after(() => rm(dirname(captured.path), { recursive: true, force: true }));
+  assert.equal(captured.kind, 'visible_public_scope');
+  assert.equal(captured.resolvedUnits, 1);
+  assert.equal((await readFile(captured.path)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+});
+test('安全に撮影できない欠落理由や、PNGの証拠がないpixel完了指定を受け入れない', async t => {
   const { page, options } = await setup(t);
-  await assert.rejects(capturePublicScope(page, { ...options, extraction: { ...options.extraction, omittedReasons: { clipped_vertical: 1 } } }), /NOT_CAPTURABLE/);
+  await assert.rejects(capturePublicScope(page, { ...options, extraction: { ...options.extraction, omittedReasons: { transparent_descendant: 1 } } }), /NOT_CAPTURABLE/);
   const staged = { ...options.extraction, status: 'staged', boundaryConfirmed: true, articleId: 'a'.repeat(64), url: 'https://brain-market.com/u/test/a/example',
     coverage: 'scoped_visible_text_and_pixels', imageCount: 0, images: [] };
   assert.throws(() => evaluationIdentity(staged), /STAGING_SCOPE_UNCONFIRMED/);
@@ -68,5 +85,7 @@ test('フェード以外の欠落や、PNGの証拠がないpixel完了指定を
     scopeCapture: { originalCoverage: 'partial_visible_text', originalOmittedUnits: 1, originalOmittedReasons: { fade_overlap: 1 }, resolvedUnits: 1 },
     images: [{ kind: 'visible_public_scope', captureStatus: 'captured', parts: [{ file: 'image-000-000.png' }] }] };
   assert.equal(evaluationIdentity(withPixels).source.scopeStatus, 'verified_public');
+  assert.equal(evaluationIdentity({ ...withPixels, scopeCapture: { ...withPixels.scopeCapture,
+    originalOmittedReasons: { clipped_horizontal: 1 } } }).source.scopeStatus, 'verified_public');
   assert.throws(() => evaluationIdentity({ ...withPixels, scopeCapture: { ...withPixels.scopeCapture, originalOmittedReasons: {} } }), /STAGING_SCOPE_UNCONFIRMED/);
 });

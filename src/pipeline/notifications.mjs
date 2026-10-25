@@ -1,17 +1,26 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, chmod } from 'node:fs/promises';
+import { mkdir, chmod, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const view = row => ({ id: row.id, kind: row.kind, createdAt: row.created_at, status: row.status,
   body: row.body, bodySha: row.body_sha, claimId: row.claim_id, claimedAt: row.claimed_at, sentAt: row.sent_at });
+
+export async function ensurePrivateDatabaseFile(path, { statFile = stat, chmodFile = chmod } = {}) {
+  const metadata = await statFile(path);
+  if ((metadata.mode & 0o777) !== 0o600) await chmodFile(path, 0o600);
+}
+
 async function withStore(cwd, action) {
   const dir = join(cwd, '.codex-runtime/pipeline');
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(dir, 'notifications.sqlite'));
+  const dbPath = join(dir, 'notifications.sqlite');
+  const db = new DatabaseSync(dbPath);
   try {
-    await chmod(join(dir, 'notifications.sqlite'), 0o600);
+    // Application Support may deny chmod via its ACL even when the file is
+    // already private. Avoid a needless metadata write on every queue read.
+    await ensurePrivateDatabaseFile(dbPath);
     db.exec(`PRAGMA busy_timeout=1000;
       CREATE TABLE IF NOT EXISTS notifications (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, created_at TEXT NOT NULL,

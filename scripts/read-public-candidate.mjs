@@ -142,7 +142,7 @@ try {
       if (current.status !== 'extracted') throw new Error(current.code);
       if (publicSignature(current) !== publicSignature(result)) throw new Error('PUBLIC_CONTENT_CHANGED');
       if (captureScope && result.visualScopeUnits?.length === result.omittedUnits && result.omittedUnits > 0
-        && Object.keys(result.omittedReasons ?? {}).every(code => code === 'fade_overlap')) {
+        && Object.keys(result.omittedReasons ?? {}).every(code => ['fade_overlap', 'clipped_horizontal', 'clipped_vertical'].includes(code))) {
         stage = 'visible_scope_capture';
         const capture = await capturePublicScope(page, { site, boundary, extraction: result });
         capturedDirectories.push(dirname(capture.path)); imageCaptures.push(capture);
