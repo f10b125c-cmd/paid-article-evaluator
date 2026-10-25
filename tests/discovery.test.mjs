@@ -39,6 +39,17 @@ test('同じ理由で5回以上失敗した記事は要修正として評価待�
   assert.throws(() => requeueNeedsFix(queue, 'invalid'), { message: 'INVALID_REQUEUE_REASON' });
 });
 
+test('理由指定のinclude-open再キューは同理由の通常保留だけをリセットする', () => {
+  const queue = { items: [
+    { ...item('tips', 'open-scope'), status: 'pending', processingBlocker: { status: 'OPEN', evidence: 'EVALUATE:STAGING_SCOPE_UNCONFIRMED', failureCount: 1, retryAfter: '2026-10-26T09:00:00Z' } },
+    { ...item('tips', 'other-reason'), status: 'pending', processingBlocker: { status: 'OPEN', evidence: 'STAGE:TIMEOUT', failureCount: 2, retryAfter: '2026-10-26T09:00:00Z' } },
+  ] };
+  assert.equal(requeueNeedsFix(queue, 'EVALUATE:STAGING_SCOPE_UNCONFIRMED', new Date('2026-10-26T08:30:00Z'), { includeOpen: true }), 1);
+  assert.equal(queue.items[0].processingBlocker.failureCount, 0);
+  assert.equal(queue.items[0].processingBlocker.retryAfter, '2026-10-26T08:30:00.000Z');
+  assert.equal(queue.items[1].processingBlocker.failureCount, 2);
+});
+
 test('複数検索語の候補を交互に採用し、20件まで重複なく残す', () => {
   const shared = item('note', 'shared');
   const sources = [

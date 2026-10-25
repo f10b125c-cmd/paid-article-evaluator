@@ -42,13 +42,14 @@ export function markRepeatedFailureNeedsFix(entry) {
   return true;
 }
 
-export function requeueNeedsFix(queue, evidence, now = new Date()) {
+export function requeueNeedsFix(queue, evidence, now = new Date(), { includeOpen = false } = {}) {
   if (!/^(?:STAGE|EVALUATE|RUN):[A-Z][A-Z0-9_]+$/.test(evidence ?? '')) throw new Error('INVALID_REQUEUE_REASON');
   const retryAfter = new Date(now).toISOString();
   let count = 0;
   for (const entry of queue.items ?? []) {
     const blocker = entry.processingBlocker;
-    if (!['pending', 'needs_review'].includes(entry.status) || blocker?.status !== 'NEEDS_FIX' || blocker.evidence !== evidence) continue;
+    const eligibleStatus = blocker?.status === 'NEEDS_FIX' || (includeOpen && blocker?.status === 'OPEN');
+    if (!['pending', 'needs_review'].includes(entry.status) || !eligibleStatus || blocker.evidence !== evidence) continue;
     blocker.status = 'OPEN';
     blocker.failureCount = 0;
     blocker.retryAfter = retryAfter;
