@@ -75,6 +75,52 @@ test('Brainの横方向クリップは見えている範囲だけを撮影して
   assert.equal(captured.resolvedUnits, 1);
   assert.equal((await readFile(captured.path)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
 });
+test('noteとTipsの縦クリップも購入境界内の可視範囲だけを撮影する', async t => {
+  const { chromium } = loadPlaywright(), browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  const cases = [
+    { site: 'note', boundary: 'ここから先は', url: 'https://note.com/example/n/free', html: `<article>
+      <div class="note-common-styles__textnote-body" style="width:600px;height:300px;overflow:hidden">
+        <p style="height:600px;background:#ddd">表示範囲の公開部分。隠れた部分を読み取らない。</p></div>
+      <section class="note-paywall">ここから先は購入後の内容</section></article>` },
+    { site: 'tips', boundary: 'この続きを見るには記事の購入が必要です', url: 'https://tips.jp/u/example/a/free', html: `<div class="content-detail">
+      <div class="detail-user"><div class="purchased-btn"><span class="badge">¥1,980</span></div></div>
+      <article><div class="editer-content" style="width:600px;height:300px;overflow:hidden"><section>
+        <p style="height:600px;background:#ddd">表示範囲の公開部分。隠れた部分を読み取らない。</p>
+        <section class="purchase"><h2>この続きを見るには記事の購入が必要です</h2></section></section></div></article></div>` },
+  ];
+  for (const item of cases) {
+    await page.setContent(`<style>body{margin:0}</style>${item.html}`);
+    const extraction = await page.evaluate(readPublicDom, { site: item.site, boundary: item.boundary });
+    assert.equal(extraction.status, 'extracted');
+    assert.deepEqual(extraction.omittedReasons, { clipped_vertical: 1 });
+    assert.equal(extraction.visualScopeUnits.length, 1);
+    const screenshot = page.screenshot.bind(page);
+    page.screenshot = async options => {
+      const boundaryTop = item.site === 'note'
+        ? await page.locator('.note-paywall').evaluate(el => el.getBoundingClientRect().top)
+        : await page.locator('section.purchase').evaluate(el => el.getBoundingClientRect().top);
+      assert.ok(options.clip.y + options.clip.height <= boundaryTop);
+      return screenshot(options);
+    };
+    let captured;
+    try {
+      captured = await capturePublicScope(page, { site: item.site, boundary: item.boundary, extraction });
+      assert.equal(captured.kind, 'visible_public_scope');
+      assert.equal((await readFile(captured.path)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      const staged = { ...extraction, site: item.site, url: item.url, articleId: 'b'.repeat(64), title: '架空の公開記事',
+        observedAt: new Date().toISOString(), status: 'staged', boundaryConfirmed: true, coverage: 'scoped_visible_text_and_pixels',
+        omittedUnits: 0, imageCount: extraction.imageCount + 1,
+        images: [{ ordinal: 0, kind: 'visible_public_scope', captureStatus: 'captured', parts: [{ file: 'image-000-000.png' }] }],
+        scopeCapture: { site: item.site, originalCoverage: extraction.coverage, originalOmittedUnits: extraction.omittedUnits,
+          originalOmittedReasons: extraction.omittedReasons, resolvedUnits: captured.resolvedUnits } };
+      assert.equal(evaluationIdentity(staged).source.scopeStatus, 'verified_public');
+    } finally {
+      page.screenshot = screenshot;
+      if (captured) await rm(dirname(captured.path), { recursive: true, force: true });
+    }
+  }
+});
 test('安全に撮影できない欠落理由や、PNGの証拠がないpixel完了指定を受け入れない', async t => {
   const { page, options } = await setup(t);
   await assert.rejects(capturePublicScope(page, { ...options, extraction: { ...options.extraction, omittedReasons: { transparent_descendant: 1 } } }), /NOT_CAPTURABLE/);
@@ -82,7 +128,7 @@ test('安全に撮影できない欠落理由や、PNGの証拠がないpixel完
     coverage: 'scoped_visible_text_and_pixels', imageCount: 0, images: [] };
   assert.throws(() => evaluationIdentity(staged), /STAGING_SCOPE_UNCONFIRMED/);
   const withPixels = { ...staged, omittedUnits: 0, imageCount: 1,
-    scopeCapture: { originalCoverage: 'partial_visible_text', originalOmittedUnits: 1, originalOmittedReasons: { fade_overlap: 1 }, resolvedUnits: 1 },
+    scopeCapture: { site: 'brain', originalCoverage: 'partial_visible_text', originalOmittedUnits: 1, originalOmittedReasons: { fade_overlap: 1 }, resolvedUnits: 1 },
     images: [{ kind: 'visible_public_scope', captureStatus: 'captured', parts: [{ file: 'image-000-000.png' }] }] };
   assert.equal(evaluationIdentity(withPixels).source.scopeStatus, 'verified_public');
   assert.equal(evaluationIdentity({ ...withPixels, scopeCapture: { ...withPixels.scopeCapture,

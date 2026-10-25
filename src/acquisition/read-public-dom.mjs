@@ -144,9 +144,12 @@ export function readPublicDom({ site, boundary }) {
       }
     }
     if (problem) {
-      if (site === 'brain' && ['fade_overlap', 'clipped_horizontal', 'clipped_vertical'].includes(problem)) {
+      const pixelCapturable = site === 'brain'
+        ? ['fade_overlap', 'clipped_horizontal', 'clipped_vertical'].includes(problem)
+        : ['note', 'tips'].includes(site) && ['clipped_horizontal', 'clipped_vertical'].includes(problem);
+      if (pixelCapturable) {
         if (selectionBlocked(unit)) return fail('COPY_GUARD_SUSPECTED');
-        visualScopeUnits.push([...root.children].indexOf(unit));
+        visualScopeUnits.push(units.indexOf(unit));
       }
       omittedUnits++;
       omittedReasons[problem] = (omittedReasons[problem] ?? 0) + 1;

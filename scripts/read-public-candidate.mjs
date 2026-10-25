@@ -146,7 +146,7 @@ try {
         stage = 'visible_scope_capture';
         const capture = await capturePublicScope(page, { site, boundary, extraction: result });
         capturedDirectories.push(dirname(capture.path)); imageCaptures.push(capture);
-        result.scopeCapture = { resolvedUnits: capture.resolvedUnits, originalCoverage: result.coverage,
+        result.scopeCapture = { site, resolvedUnits: capture.resolvedUnits, originalCoverage: result.coverage,
           originalOmittedUnits: result.omittedUnits, originalOmittedReasons: result.omittedReasons };
         result.imageCount++; result.omittedUnits = 0; result.omittedReasons = {};
         result.coverage = 'scoped_visible_text_and_pixels';

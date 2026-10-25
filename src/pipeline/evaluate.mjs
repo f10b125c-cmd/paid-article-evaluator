@@ -30,7 +30,7 @@ export function evaluationIdentity(staged, { id, now = new Date() } = {}) {
     || (!staged.blocks.length && !staged.images?.some(image => image.captureStatus === 'captured' && image.parts?.length)) || staged.imageCount > 100 || staged.images?.length !== staged.imageCount)
     throw pipelineError('STAGING_SCOPE_UNCONFIRMED');
   if (staged.coverage === 'scoped_visible_text_and_pixels' && (!staged.scopeCapture
-    || staged.site !== 'brain'
+    || !['brain', 'note', 'tips'].includes(staged.site) || staged.scopeCapture.site !== staged.site
     || staged.scopeCapture.originalCoverage !== 'partial_visible_text'
     || staged.scopeCapture.resolvedUnits !== staged.scopeCapture.originalOmittedUnits
     || staged.scopeCapture.resolvedUnits < 1
