@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, realpath, writeFile, lstat, rename } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { runLease } from '../operations/control.mjs';
@@ -71,7 +71,8 @@ export function fatalTransition(previous, code, now = new Date()) {
     return { streak: null, notify: false };
   const streak = previous?.code === code ? { ...previous, count: previous.count + 1 }
     : { code, count: 1, firstAt: now.toISOString(), key: randomUUID(), notified: false };
-  const notify = streak.count >= 3 && !streak.notified;
+  const notifyAfter = code === 'STAGING_CAPACITY' ? 2 : 3;
+  const notify = streak.count >= notifyAfter && !streak.notified;
   return { streak: { ...streak, notified: streak.notified || notify }, notify };
 }
 // Technical holds remain pending. Delay repeated reading/evaluation failures so
@@ -174,6 +175,43 @@ export async function cleanOwnedStages(cwd, runIds) {
     }
   }
 }
+export async function quarantineStaleManualStages(cwd, now = new Date()) {
+  const root = join(cwd, '.codex-runtime/staging'), quarantine = join(cwd, '.codex-runtime/staging-quarantine');
+  const names = await readdir(root).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  const moved = [];
+  for (const name of names) {
+    if (name.startsWith('.')) continue;
+    const directory = join(root, name);
+    let directoryInfo;
+    try { directoryInfo = await lstat(directory); } catch { continue; }
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink()) continue;
+    const articlePath = join(directory, 'article.json');
+    let articleInfo, article;
+    try {
+      articleInfo = await lstat(articlePath);
+      if (!articleInfo.isFile()) continue;
+      article = await readJSON(articlePath);
+    } catch { continue; }
+    if (!article || typeof article !== 'object') continue;
+
+    // Never move a P3-owned stage or a stage protected by an active writer lock.
+    const owner = await readJSON(join(directory, '.pipeline-owner.json')).catch(() => null);
+    if (article.pipelineRunId || owner?.pipelineRunId) continue;
+    try { await lstat(join(root, `.${name}.lock`)); continue; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+
+    const stagedAt = Date.parse(article.stagedAt);
+    const newestEvidence = Math.max(articleInfo.mtimeMs, Number.isFinite(stagedAt) ? stagedAt : 0);
+    if (now.getTime() - newestEvidence < 24 * 3600_000) continue;
+
+    await mkdir(quarantine, { recursive: true, mode: 0o700 });
+    const stamp = now.toISOString().replace(/[:.]/g, '-');
+    const destination = join(quarantine, `${stamp}-${name}-${randomUUID()}`);
+    await rename(directory, destination);
+    moved.push({ name, path: destination });
+  }
+  return moved;
+}
 async function assertStageCapacity(cwd) {
   const root = join(cwd, '.codex-runtime/staging');
   const names = await readdir(root).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
@@ -216,9 +254,12 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
     now,
   });
   const healthLine = health.issues.length ? `\n\n実行監視：異常\n${health.issues.join('\n')}` : '';
+  const fatal = (await readJSON(join(runtime, 'state.json'), {}))?.fatal;
+  const capacityStopLine = fatal?.code === 'STAGING_CAPACITY' && fatal.count >= 2
+    ? `\n\n処理停止：STAGING_CAPACITY が${fatal.count}起動連続しています。P3用stagingの容量を確認してください。` : '';
   const usageSummary = formatUsageLimitSummary(await usageLimitSummary({ runsDir: join(runtime, 'runs'), now }));
   const body = `記事評価 ${day} 朝の報告\n対象バッチ：${date}${batch ? '' : '（未取得）'}\n\n${formatMorningStatus(status)}\n`
-    + `${healthLine}\n`
+    + `${healthLine}${capacityStopLine}\n`
     + `${usageSummary}\n`
     + `保存済み完成評価（キュー全体）：${complete.length}件／D1内容照合済み：${complete.length - unverified.length}件／未照合：${unverified.length}件\n`
     + '上限到達による終了は中断点です。未評価・未同期は毎時の起動で継続します。';
@@ -643,6 +684,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
           step = 'STAGE';
           const hash = articleHash(item.site, item.url);
           await recordStep('STAGE_SETUP', async () => {
+            await quarantineStaleManualStages(cwd, clock());
             await assertStageCapacity(cwd);
             state.active = { site: item.site, url: item.url, articleId: hash, runId, phase: 'stage' }; await saveState();
           }, { site: item.site, url: item.url });
@@ -651,7 +693,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
           await retryStep(async attempt => {
             if (attempt > 1) await cleanOwnedStages(cwd, [runId]);
             try {
-              const result = await command('STAGE', 'stage-public-candidate.mjs', [item.site, item.url], 300_000);
+              const result = await command('STAGE', 'stage-public-candidate.mjs', [item.site, item.url, '--pipeline'], 300_000);
               await recordStep('STAGE_READBACK', async () => {
                 const staged = await readJSON(join(cwd, '.codex-runtime/staging', articleHash(item.site, item.url), 'article.json'));
                 article.publicRead = publicReadDiagnosticValue(staged);
@@ -801,7 +843,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
           ?? run.articles.find(article => article.failure)?.failure.code ?? null;
         const transition = fatalTransition(state.fatal, repeatedFailure, clock());
         if (transition.notify) await enqueueNotification({ cwd, now: clock(), id: `fatal-${transition.streak.key}`, kind: 'fatal',
-          body: `記事評価の処理エラー記録：${repeatedFailure}が${transition.streak.count}起動連続で発生しました。\n初回：${transition.streak.firstAt}\n最終：${clock().toISOString()}\nこの起動の同期成功：${run.articles.filter(article => article.status === 'synced').length}件。\n次の毎時起動で再試行します。記録されたエラーと設定を確認してください。` });
+          body: `${repeatedFailure === 'STAGING_CAPACITY' ? '処理停止：staging容量エラー' : '記事評価の処理エラー記録'}：${repeatedFailure}が${transition.streak.count}起動連続で発生しました。\n初回：${transition.streak.firstAt}\n最終：${clock().toISOString()}\nこの起動の同期成功：${run.articles.filter(article => article.status === 'synced').length}件。\n次の毎時起動で再試行します。記録されたエラーと設定を確認してください。` });
         state.fatal = transition.streak; await saveState();
         await cleanOwnedStages(cwd, [runId]);
       }

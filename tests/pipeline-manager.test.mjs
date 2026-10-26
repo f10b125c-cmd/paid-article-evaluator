@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm, readdir, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { runPipeline, retryStep, fatalTransition, cleanOwnedStages, prepareMorning, collectionIncomplete, commandFailure, retryDue, technicalRetry, estimateNextArticleReserveMs, estimateSyncReserveMs, repeatedFailureRetryAfter } from '../src/pipeline/manager.mjs';
+import { runPipeline, retryStep, fatalTransition, cleanOwnedStages, quarantineStaleManualStages, prepareMorning, collectionIncomplete, commandFailure, retryDue, technicalRetry, estimateNextArticleReserveMs, estimateSyncReserveMs, repeatedFailureRetryAfter } from '../src/pipeline/manager.mjs';
 import { notificationAction, enqueueNotification } from '../src/pipeline/notifications.mjs';
 import { runLease } from '../src/operations/control.mjs';
 import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
@@ -38,6 +38,7 @@ async function setup(t, count = 3) {
     const script = options.args[0].split('/').at(-1); calls.push(script);
     assert.ok(options.env.ARTICLE_PIPELINE_LEASE); assert.ok(options.env.PATH.startsWith(process.execPath.slice(0, process.execPath.lastIndexOf('/'))));
     if (script === 'stage-public-candidate.mjs') {
+      assert.equal(options.args.at(-1), '--pipeline');
       const [, site, url] = options.args, articleId = createHash('sha256').update(`${site}\n${url}`).digest('hex');
       const dir = join(cwd, '.codex-runtime/staging', articleId); await mkdir(dir, { recursive: true });
       await atomicJSON(join(dir, 'article.json'), { status: 'staged', boundaryConfirmed: true, site, url, articleId,
@@ -242,13 +243,41 @@ test('管理処理の全体時間上限で子工程を中止し、リースと�
   const result = await runPipeline({ ...f, runner }); assert.equal(result.failure, 'PIPELINE_TIME_LIMIT');
   assert.equal(await readJSON(join(f.cwd, '.app-data/operations/run-lease.json')), null);
 });
-test('手動stagingを削除せず滞留上限で止め、所有記録のある一時本文だけ削除する', async t => {
+test('新しい手動stagingは保持して容量停止し、所有記録のある一時本文だけ削除する', async t => {
   const f = await setup(t, 1), root = join(f.cwd, '.codex-runtime/staging'), manual = join(root, 'a'.repeat(64));
-  await mkdir(manual, { recursive: true }); await atomicJSON(join(manual, 'article.json'), { blocks: ['手動'] });
+  await mkdir(manual, { recursive: true }); await atomicJSON(join(manual, 'article.json'), { blocks: ['手動'], stagedAt: now.toISOString() });
   const mine = randomUUID(), work = join(root, '.' + 'b'.repeat(64) + '-abc'); await mkdir(work);
   await atomicJSON(join(work, '.pipeline-owner.json'), { pipelineRunId: mine });
   await cleanOwnedStages(f.cwd, [mine]); assert.deepEqual(await readdir(root), ['a'.repeat(64)]);
   const result = await runPipeline(f); assert.equal(result.failure, 'STAGING_CAPACITY');
+  const second = await runPipeline(f); assert.equal(second.failure, 'STAGING_CAPACITY');
+  assert.ok(await readJSON(join(manual, 'article.json')));
+  const notices = await notificationAction('claim', { cwd: f.cwd });
+  const fatal = notices.delivery.filter(row => row.kind === 'fatal');
+  assert.equal(fatal.length, 1); assert.match(fatal[0].body, /処理停止：staging容量エラー：STAGING_CAPACITYが2起動連続/);
+});
+test('24時間以上経過した実行IDなしstagingを退避して、次の記事処理を続ける', async t => {
+  const f = await setup(t, 1), root = join(f.cwd, '.codex-runtime/staging'), manual = join(root, 'a'.repeat(64));
+  await mkdir(manual, { recursive: true });
+  const stagedAt = new Date(now.getTime() - 25 * 3600_000);
+  await atomicJSON(join(manual, 'article.json'), { blocks: ['手動'], stagedAt: stagedAt.toISOString() });
+  await utimes(join(manual, 'article.json'), stagedAt, stagedAt);
+  const result = await runPipeline(f);
+  assert.equal(result.synced, 1, JSON.stringify(result));
+  assert.equal(await readJSON(join(manual, 'article.json')), null);
+  const quarantined = await readdir(join(f.cwd, '.codex-runtime/staging-quarantine'));
+  assert.equal(quarantined.length, 1);
+  assert.deepEqual((await readJSON(join(f.cwd, '.codex-runtime/staging-quarantine', quarantined[0], 'article.json'))).blocks, ['手動']);
+  assert.deepEqual(await readdir(root), []);
+});
+test('古い手動stagingも実行中ロックがある場合は退避しない', async t => {
+  const f = await setup(t, 0), root = join(f.cwd, '.codex-runtime/staging'), name = 'a'.repeat(64);
+  const manual = join(root, name); await mkdir(manual, { recursive: true });
+  const stagedAt = new Date(now.getTime() - 25 * 3600_000);
+  await atomicJSON(join(manual, 'article.json'), { stagedAt: stagedAt.toISOString() });
+  await utimes(join(manual, 'article.json'), stagedAt, stagedAt);
+  await mkdir(join(root, `.${name}.lock`));
+  assert.deepEqual(await quarantineStaleManualStages(f.cwd, now), []);
   assert.ok(await readJSON(join(manual, 'article.json')));
 });
 test('6時前は作成せず、6時以降は日付ごと1回、未取得バッチを未取得と報告する', async t => {
@@ -257,6 +286,7 @@ test('6時前は作成せず、6時以降は日付ごと1回、未取得バッ�
   const morning = new Date('2026-10-20T21:00:00Z');
   await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-18T00:00:00Z' });
   await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/latest-run.json'), { startedAt: '2026-10-20T12:00:00Z', endedAt: '2026-10-20T12:01:00Z' });
+  await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'), { fatal: { code: 'STAGING_CAPACITY', count: 13 } });
   assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'prepared');
   assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'already_prepared');
   const result = await notificationAction('claim', { cwd: f.cwd });
@@ -264,6 +294,7 @@ test('6時前は作成せず、6時以降は日付ごと1回、未取得バッ�
   assert.match(result.delivery[0].body, /取得失敗・未確認/);
   assert.match(result.delivery[0].body, /実行監視：異常/);
   assert.match(result.delivery[0].body, /3時間以上空いています/);
+  assert.match(result.delivery[0].body, /処理停止：STAGING_CAPACITY が13起動連続/);
 });
 test('通知を同時にclaimしても二重配送せず、実際の配信確認なしにsentにしない', async t => {
   const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'test', kind: 'fatal', body: '架空の通知' });
@@ -501,8 +532,11 @@ test('完成要件を満たさない保存入力を恒久的に再送せず、�
   const second = await runPipeline(f); assert.equal(second.synced, 1); assert.equal(f.evaluated.length, 2);
 });
 
-test('staging残留・D1・取得失敗も同じコードが3起動続いたら一度通知する',()=>{
- for(const code of ['STAGING_CAPACITY','PIPELINE_STATE_INVALID','D1_REMOTE_COMMAND','COLLECT_FAILED']){
+test('STAGING_CAPACITYは2回連続、その他の異常は3回連続で一度通知する',()=>{
+ let capacityState; const capacityNotices=[];
+ for(let i=0;i<3;i++){const result=fatalTransition(capacityState,'STAGING_CAPACITY',now);capacityState=result.streak;capacityNotices.push(result.notify)}
+ assert.deepEqual(capacityNotices,[false,true,false]);
+ for(const code of ['PIPELINE_STATE_INVALID','D1_REMOTE_COMMAND','COLLECT_FAILED']){
   let state;const notices=[];for(let i=0;i<4;i++){const result=fatalTransition(state,code,now);state=result.streak;notices.push(result.notify)}
   assert.deepEqual(notices,[false,false,true,false]);
  }

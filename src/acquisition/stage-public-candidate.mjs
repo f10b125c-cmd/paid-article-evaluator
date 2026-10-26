@@ -12,6 +12,10 @@ const fail = code => Object.assign(new Error(code), { code });
 const readerStages = new Set(['browser_launch', 'context_setup', 'navigation', 'body_wait', 'boundary_wait',
   'scope_validation', 'image_capture', 'visible_scope_capture']);
 
+export function stagingRootFor({ pipeline = false, cwd = process.cwd() } = {}) {
+  return resolve(cwd, '.codex-runtime', pipeline ? 'staging' : 'manual-staging');
+}
+
 async function readPublic({ site, url, temporaryDirectory, signal }) {
   let result;
   try {
@@ -53,7 +57,7 @@ async function publish(work, destination) {
   if (previous) await rm(backup, { recursive: true, force: true });
 }
 
-export async function stagePublicCandidate({ site, url: inputUrl, root = resolve('.codex-runtime/staging'), reader = readPublic, signal }) {
+export async function stagePublicCandidate({ site, url: inputUrl, root, reader = readPublic, signal, cwd = process.cwd() }) {
   await assertPipelineLease();
   if (!Object.hasOwn(hosts, site)) throw fail('UNSUPPORTED_SITE');
   let url;
@@ -64,7 +68,7 @@ export async function stagePublicCandidate({ site, url: inputUrl, root = resolve
   url.search = '';
 
   const articleId = createHash('sha256').update(`${site}\n${url.href}`).digest('hex');
-  root = resolve(root);
+  root = resolve(root ?? stagingRootFor({ cwd }));
   await mkdir(root, { recursive: true, mode: 0o700 });
   const destination = join(root, articleId);
   const lock = join(root, `.${articleId}.lock`);

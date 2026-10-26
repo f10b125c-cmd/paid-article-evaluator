@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { stagePublicCandidate } from '../src/acquisition/stage-public-candidate.mjs';
+import { stagePublicCandidate, stagingRootFor } from '../src/acquisition/stage-public-candidate.mjs';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1kAAAAASUVORK5CYII=', 'base64');
 async function fixture(t) {
@@ -25,6 +25,17 @@ async function reader({ site, url, temporaryDirectory }) {
     imageCaptures: [{ ordinal: 0, parts, visuallyRead: false }], coverage: 'scoped_visible_text',
     omittedUnits: 0, omittedReasons: {}, evidence: { boundary: 'purchase', body: 'public' } };
 }
+
+test('手動stageの既定先はP3 stagingから分離される', async t => {
+  const cwd = await fixture(t);
+  assert.equal(stagingRootFor({ cwd }), join(cwd, '.codex-runtime', 'manual-staging'));
+  assert.equal(stagingRootFor({ cwd, pipeline: true }), join(cwd, '.codex-runtime', 'staging'));
+  assert.notEqual(stagingRootFor({ cwd }), stagingRootFor({ cwd, pipeline: true }));
+  const result = await stagePublicCandidate({ site: 'brain', url: 'https://brain-market.com/u/test/a/manual', cwd, reader });
+  assert.equal(result.status, 'staged');
+  assert.ok((await readdir(join(cwd, '.codex-runtime', 'manual-staging'))).length === 1);
+  assert.deepEqual(await readdir(join(cwd, '.codex-runtime', 'staging')).catch(() => []), []);
+});
 
 test('3媒体の本文JSONと分割PNGを保存し、移送用の一時ファイルを残さない', async t => {
   const root = await fixture(t);
