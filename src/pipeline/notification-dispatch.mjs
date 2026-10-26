@@ -13,6 +13,25 @@ const dispatchPrompt = rows => `この既存スレッドの最終回答に、以
 const safeCode = error => /^[A-Z][A-Z0-9_]{2,100}$/.test(error?.code ?? error?.message ?? '')
   ? (error.code ?? error.message) : 'NOTIFICATION_RESUME_FAILED';
 const markerFor = row => `<!-- pipeline-notification id=${row.id} claim=${row.claimId} sha256=${row.bodySha} -->`;
+const completedAssistantText = stdout => {
+  const texts = [];
+  for (const line of String(stdout ?? '').split(/\r?\n/).filter(Boolean)) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event?.type === 'agentMessage' && event.phase === 'final_answer' && typeof event.text === 'string')
+      texts.push(event.text);
+    if (event?.type === 'item.completed' && ['agent_message', 'assistant_message'].includes(event.item?.type)
+      && typeof event.item.text === 'string') texts.push(event.item.text);
+  }
+  return texts.join('\n');
+};
+const runnerDiagnostics = result => result ? {
+  exitCode: Number.isInteger(result.code) ? result.code : null,
+  signal: typeof result.signal === 'string' && /^[A-Z0-9]+$/.test(result.signal) ? result.signal : null,
+  timedOut: Boolean(result.timedOut), outputLimit: Boolean(result.outputLimit), aborted: Boolean(result.aborted),
+  ...(Number.isFinite(result.elapsedMs) ? { elapsedMs: result.elapsedMs } : {}),
+  stdoutBytes: Buffer.byteLength(String(result.stdout ?? '')), stderrBytes: Buffer.byteLength(String(result.stderr ?? '')),
+} : undefined;
 
 export async function dispatchPendingNotifications({ cwd = process.cwd(), config, now = new Date(), runner = runCommand } = {}) {
   if (!config || config.model !== 'gpt-6-luna' || config.notificationMode !== 'luna_thread'
@@ -26,7 +45,7 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
     if (error.message === 'NOTIFICATION_DISPATCH_RUNNING') return { status: 'already_running', day };
     throw error;
   }
-  let tempDir;
+  let tempDir, runnerResult;
   try {
     const schedule = await readJSON(join(runtime, 'schedule.json'));
     if (Number.isFinite(Date.parse(schedule?.enabledFrom)) && now.getTime() >= Date.parse(schedule.enabledFrom))
@@ -54,33 +73,36 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
     tempDir = await mkdtemp(join(tmpdir(), 'pipeline-notification-resume-'));
     const outputPath = join(tempDir, 'last-message.txt');
     const writableRuntime = await realpath(runtime);
-    const result = await runner({ executable: config.codexBinary,
+    runnerResult = await runner({ executable: config.codexBinary,
       args: ['exec', 'resume', '--json', '--model', config.model,
         '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify([writableRuntime])}`,
         '--output-last-message', outputPath,
         config.notificationThreadId, dispatchPrompt(claimed)], cwd, timeoutMs: 300_000 });
-    if (result.code !== 0 || result.timedOut || result.outputLimit)
-      throw pipelineError('NOTIFICATION_RESUME_FAILED');
     let finalAnswer;
     try { finalAnswer = (await readFile(outputPath, 'utf8')).trim(); }
-    catch { throw pipelineError('NOTIFICATION_FINAL_ANSWER_MISSING'); }
-    if (!finalAnswer) throw pipelineError('NOTIFICATION_FINAL_ANSWER_MISSING');
+    catch { finalAnswer = ''; }
 
     // `exec resume` returns only after the resumed thread has completed its turn.
     // Require both the full notification body and its unique confirmation marker
-    // from that actual final answer before recording any notification as sent.
+    // from the actual final answer before recording any notification as sent.
     const afterTurn = await notificationAction('peek', { cwd, now: new Date() });
-    // Codex CLI's JSON stream also carries the completed assistant item. Use
-    // that record alongside -o because some CLI builds serialize -o differently.
-    const completedTurn = `${finalAnswer}\n${result.stdout ?? ''}`;
+    // The output file is written only for a completed answer. Some CLI builds
+    // also expose that answer as a structured final assistant event on stdout.
+    // Never use arbitrary stdout/stderr or a process exit code as delivery proof.
+    const completedTurn = `${finalAnswer}\n${completedAssistantText(runnerResult.stdout)}`;
     const confirmed = afterTurn.claimed.filter(row => completedTurn.includes(row.body) && completedTurn.includes(markerFor(row)));
     for (const row of confirmed) await notificationAction('sent', { cwd, now: new Date(), id: row.id,
       claimId: row.claimId, bodySha: row.bodySha, confirmedDelivered: true });
+    const runnerFailed = runnerResult.code !== 0 || runnerResult.timedOut || runnerResult.outputLimit || runnerResult.aborted;
+    if (!confirmed.length && runnerFailed) throw pipelineError('NOTIFICATION_RESUME_FAILED');
+    if (!confirmed.length && !finalAnswer && !completedAssistantText(runnerResult.stdout))
+      throw pipelineError('NOTIFICATION_FINAL_ANSWER_MISSING');
     const remaining = await notificationAction('peek', { cwd, now: new Date() });
     const status = confirmed.length ? (remaining.pendingCount || remaining.claimed.length ? 'partially_delivered' : 'delivered') : 'unconfirmed';
     const receipt = { day, status, startedAt, completedAt: new Date().toISOString(), threadId: config.notificationThreadId,
       pendingCountBefore, claimedCountBefore, confirmedDeliveredCount: confirmed.length,
-      pendingCount: remaining.pendingCount, claimedCount: remaining.claimed.length };
+      pendingCount: remaining.pendingCount, claimedCount: remaining.claimed.length,
+      ...(runnerFailed ? { runner: runnerDiagnostics(runnerResult) } : {}) };
     await atomicJSON(receiptPath, receipt);
     return { status, day, confirmedDeliveredCount: confirmed.length,
       pendingCount: remaining.pendingCount, claimedCount: remaining.claimed.length };
@@ -88,7 +110,8 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
     const failure = safeCode(error);
     await mkdir(join(runtime, 'notification-dispatch'), { recursive: true, mode: 0o700 });
     await atomicJSON(receiptPath, { day, status: 'failed', failedAt: new Date().toISOString(),
-      threadId: config.notificationThreadId, failure });
+      threadId: config.notificationThreadId, failure,
+      ...(runnerResult ? { runner: runnerDiagnostics(runnerResult) } : {}) });
     throw pipelineError(failure);
   } finally {
     try { if (tempDir) await rm(tempDir, { recursive: true, force: true }); }

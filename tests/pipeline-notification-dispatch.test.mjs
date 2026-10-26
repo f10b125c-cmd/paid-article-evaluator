@@ -34,7 +34,7 @@ test('新規通知DBの権限が広い場合は0600へ絞る', async () => {
   assert.deepEqual(calls, [['/tmp/notifications.sqlite', 0o600]]);
 });
 
-function resumeRunner(f, { omitEvidence = false, answerInStdout = false, answerCapture = value => {} } = {}) {
+function resumeRunner(f, { omitEvidence = false, answerInStdout = false, exitCode = 0, answerCapture = value => {} } = {}) {
   return async options => {
     assert.equal(options.executable, f.config.codexBinary);
     assert.deepEqual(options.args.slice(0, 3), ['exec', 'resume', '--json']);
@@ -50,7 +50,8 @@ function resumeRunner(f, { omitEvidence = false, answerInStdout = false, answerC
     for (const row of rows) assert.ok(options.args.at(-1).includes(row.body));
     const outputPath = options.args[options.args.indexOf('--output-last-message') + 1];
     await writeFile(outputPath, answerInStdout ? 'CLI final-answer file differs' : answer);
-    return { code: 0, stdout: answerInStdout ? JSON.stringify({ type: 'agentMessage', phase: 'final_answer', text: answer }) : '', stderr: '', elapsedMs: 3 };
+    return { code: exitCode, stdout: answerInStdout ? JSON.stringify({ type: 'agentMessage', phase: 'final_answer', text: answer }) : '',
+      stderr: exitCode ? 'private runner diagnostic' : '', elapsedMs: 3 };
   };
 }
 
@@ -93,7 +94,20 @@ test('resumeが失敗したときは通知をsentにせず、失敗記録を残�
   assert.equal(queue.pendingCount, 0); assert.equal(queue.claimed.length, 1);
   assert.equal(queue.claimed[0].id, 'fatal-test');
   const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8'));
-  assert.equal(receipt.status, 'failed');
+  assert.equal(receipt.status, 'failed'); assert.equal(receipt.runner.exitCode, 1);
+  assert.equal(receipt.runner.stderrBytes, Buffer.byteLength('unavailable'));
+  assert.equal(JSON.stringify(receipt).includes('unavailable'), false);
+});
+
+test('CLI終了コードが非0でも実際の最終回答が保存されていれば配信済みと確認する', async t => {
+  const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'fatal-answer-nonzero', kind: 'fatal', body: '保存済み最終回答の通知' });
+  const result = await dispatchPendingNotifications({ ...f, runner: resumeRunner(f, { exitCode: 1 }) });
+  assert.equal(result.status, 'delivered'); assert.equal(result.confirmedDeliveredCount, 1);
+  const queue = await notificationAction('peek', { cwd: f.cwd });
+  assert.equal(queue.pendingCount, 0); assert.equal(queue.claimed.length, 0);
+  const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8'));
+  assert.equal(receipt.status, 'delivered'); assert.equal(receipt.runner.exitCode, 1);
+  assert.equal(JSON.stringify(receipt).includes('private runner diagnostic'), false);
 });
 
 test('回答と配信確認コメントが揃わない通知はclaimedのままにする', async t => {
