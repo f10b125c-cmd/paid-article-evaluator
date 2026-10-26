@@ -38,7 +38,8 @@ export function renderWritingNote({ analysis, context, decision, metadata }) {
   const scopeLabels = { verified_public: '公開無料部分の確認済み範囲', user_declared_full: '無料部分全部と本人が申告', partial: '無料部分の一部', unknown: '範囲不明' };
   const supportLabels = { explicit: '目的を明言', consistent_signals: '複数の表現・構成が整合', limited_signals: '限定的な手掛かり', insufficient: '推測困難' };
   const originLabels = { source: '原文で確認', interpretation: '評価者の解釈', supplement: '評価者の補足案' };
-  const scores = decision.scores ?? { Q: scoreAxes('Q', analysis.qualityAxes), F: scoreAxes('F', analysis.fitAxes), M: scoreAxes('M', analysis.marketingAxes) };
+  const scores = decision.scores ?? { Q: scoreAxes('Q', analysis.qualityAxes), F: scoreAxes('F', analysis.fitAxes),
+    M: scoreAxes('M', analysis.marketingAxes), T: scoreAxes('T', analysis.trustAxes) };
   const header = `# 執筆参考ノート：${escape(metadata.title)}
 
 ${metadata.fictional ? metadata.evaluationOrigin === 'gemini' ? '**架空のテスト資料をGemini APIで分析した接続試験。実記事の評価ではありません。**' : '**架空のテスト資料を人手で採点した出力例。実記事の評価・Geminiの出力ではありません。**' : '公開無料部分に基づく執筆参考ノート。有料部分は未読です。'}
@@ -54,13 +55,15 @@ ${metadata.fictional ? metadata.evaluationOrigin === 'gemini' ? '**架空のテ�
 - Q：${scoreText(scores.Q)}
 - F：${scoreText(scores.F)}
 - M：${scoreText(scores.M)}
+- T：${scoreText(scores.T)}（Q・F・Mと独立。ホーム総合点には含めません）
+- 補足警告：${analysis.supplementalWarnings.length ? analysis.supplementalWarnings.map(item => escape(item.code)).join('／') : '該当なし'}
 - 購入判断：${labels[decision.recommendation] ?? '購入判断の対象外'}
 - 判定の確かさ：${{ high: '高', medium: '中', low: '低' }[decision.certainty]}
 - 判断理由：${decision.reasonCodes.map(code => escape(reasonLabel(code))).join('／')}
 - 理由コード・判定ルール：${decision.reasonCodes.map(escape).join('／')}／${escape(decision.policyVersion)}
 - 学びのタグ：${analysis.writingLearnings.tags.map(escape).join('／')}
 
-点数は無料部分の評価であり、Mは売上・成約率ではありません。例文・企画・応用は評価者の作成案で、原文や実績と区別します。`;
+点数は無料部分の評価であり、Mは売上・成約率ではありません。Tは独立した信頼性診断です。例文・企画・応用は評価者の作成案で、原文や実績と区別します。`;
   const learnings = analysis.writingLearnings;
   const sections = [header,
     '## 1. この記事から持ち帰ること\n\n' + sectionRows(learnings.takeaways,

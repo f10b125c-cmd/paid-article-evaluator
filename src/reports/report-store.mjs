@@ -72,7 +72,13 @@ const decisionLabel = Object.freeze({ buy: '購入推奨', hold: '保留', skip:
 export function renderEvaluationMarkdown(report) {
   const score = key => report.scores[key].score === null ? '未評価' : report.scores[key].score.toFixed(1);
   const price = report.source.priceJPY === null ? '未確認' : `${report.source.priceJPY.toLocaleString('ja-JP')}円`;
-  const axisDetails = ['Q', 'F', 'M'].map(group => `### ${group} ${groupLabels[group]}（${score(group)}点）\n\n${Object.entries(report.axes[group]).map(([id, item]) => `#### ${id} ${axisLabels[id]}：${item.score === null ? '未評価' : `${item.score}/4点`}\n\n${escapeMarkdown(item.reason.trim())}`).join('\n\n')}`).join('\n\n');
+  const groups = report.axes.T ? ['Q', 'F', 'M', 'T'] : ['Q', 'F', 'M'];
+  const axisDetails = groups.map(group => `### ${group} ${groupLabels[group]}（${score(group)}点）\n\n${Object.entries(report.axes[group]).map(([id, item]) => `#### ${id} ${axisLabels[id]}：${item.score === null ? '未評価' : `${item.score}/4点`}\n\n${escapeMarkdown(item.reason.trim())}`).join('\n\n')}`).join('\n\n');
+  const warningNames = { UNQUALIFIED_DIVINATION_OR_TREATMENT: '資格・実績のない占い鑑定販売・施術の推奨',
+    FAKE_FOLLOWER_OR_SOCKPUPPET: 'サクラ・フォロワー購入の推奨', FABRICATED_LIVED_EXPERIENCE: '実体験を偽るキャラ設計',
+    COPYRIGHT_INFRINGEMENT_GUIDANCE: '著作権侵害の指南' };
+  const warningText = report.warnings === undefined ? '未評価（旧評価のため警告は未判定）'
+    : report.warnings.length ? report.warnings.map(item => `- ${warningNames[item.code] ?? item.code}：${escapeMarkdown(item.evidence)}`).join('\n') : '該当なし';
   return `# 記事評価：${escapeMarkdown(report.article.title)}
 
 - 評価対象：公開無料部分のみ。有料部分は未読
@@ -81,6 +87,8 @@ export function renderEvaluationMarkdown(report) {
 - Q 記事品質：${score('Q')}点
 - F プロジェクト適合：${score('F')}点
 - M 販売設計：${score('M')}点
+- T 信頼性：${report.scores.T ? `${score('T')}点` : '未評価'}
+- 補足警告：${report.warnings === undefined ? '未評価' : report.warnings.length ? report.warnings.map(item => warningNames[item.code] ?? item.code).join('、') : '該当なし'}
 - 購入判断：${decisionLabel[report.decision.recommendation] ?? '判定対象外'}
 - 判定理由コード：${report.decision.reasons.join('、')}
 - 評価時の価格：${price}（現在の価格は元記事で再確認）
@@ -91,9 +99,13 @@ ${escapeMarkdown(report.summary)}
 
 ## 項目別の採点と評価
 
-各項目は0〜4点。未評価は0点として扱わず、Q・F・Mの集計から除外します。以下の文章は確認できた無料部分と登録済みのプロジェクト情報に基づきます。
+各項目は0〜4点。未評価は0点として扱わず、各グループの集計から除外します。以下の文章は確認できた無料部分と登録済みのプロジェクト情報に基づきます。
 
 ${axisDetails}
+
+## 点数とは別の補足警告
+
+${warningText}
 
 ${report.reportMarkdown.trim()}
 `;

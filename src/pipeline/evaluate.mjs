@@ -45,7 +45,7 @@ export function evaluationIdentity(staged, { id, now = new Date() } = {}) {
   }))];
   const price = priceValues.length === 1 && Number.isInteger(priceValues[0]) && priceValues[0] > 0 && priceValues[0] <= 1_000_000 ? priceValues[0] : null;
   const unread = staged.images.filter(image => image.captureStatus !== 'captured' || !image.parts?.length).length;
-  return { formatVersion: 'codex-report-3', id: id ?? `${staged.site}-${staged.articleId.slice(0, 32)}`,
+  return { formatVersion: 'codex-report-4', id: id ?? `${staged.site}-${staged.articleId.slice(0, 32)}`,
     article: { site: staged.site, title: staged.title.slice(0, 300), url: staged.url, author: null },
     evaluatedAt: now.toISOString(), source: { scopeStatus: ['scoped_visible_text', 'scoped_visible_text_and_pixels'].includes(staged.coverage) ? 'verified_public' : 'partial',
       offerType: 'single_article', priceJPY: price, currency: price === null ? null : 'JPY',

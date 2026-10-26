@@ -4,7 +4,7 @@
     "formatVersion": {
       "type": "string",
       "enum": [
-        "codex-report-3"
+        "codex-report-4"
       ]
     },
     "id": {
@@ -510,12 +510,113 @@
             "M6"
           ],
           "additionalProperties": false
+        },
+        "T": {
+          "type": "object",
+          "properties": {
+            "T1": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "T2": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "T3": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "T4": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 4
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 1200
+                }
+              },
+              "required": [
+                "score",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "Q",
         "F",
-        "M"
+        "M",
+        "T"
       ],
       "additionalProperties": false
     },
@@ -566,6 +667,34 @@
       "enum": [
         false
       ]
+    },
+    "warnings": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "UNQUALIFIED_DIVINATION_OR_TREATMENT",
+              "FAKE_FOLLOWER_OR_SOCKPUPPET",
+              "FABRICATED_LIVED_EXPERIENCE",
+              "COPYRIGHT_INFRINGEMENT_GUIDANCE"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 800
+          }
+        },
+        "required": [
+          "code",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -580,7 +709,8 @@
     "reportMarkdown",
     "writingReferenceMarkdown",
     "evaluationOrigin",
-    "purchasedContentRead"
+    "purchasedContentRead",
+    "warnings"
   ],
   "additionalProperties": false
 }

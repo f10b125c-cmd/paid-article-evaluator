@@ -29,6 +29,8 @@ const fixture = (overrides = {}) => ({
   reportMarkdown, writingReferenceMarkdown,
   evaluationOrigin: 'codex', purchasedContentRead: false, ...overrides,
 });
+const modernFixture = (overrides = {}) => fixture({ formatVersion: 'codex-report-4',
+  axes: { ...fixture().axes, T: Object.fromEntries(['T1','T2','T3','T4'].map(id => [id, axis(3)])) }, warnings: [], ...overrides });
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const partialFixture = () => fixture({ source: { ...fixture().source, scopeStatus: 'partial', unreadImageCount: 2, mediaImpact: 'unknown' } });
@@ -176,6 +178,41 @@ test('価格確認が評価時刻より後の入力を拒否する', () => {
   assert.throws(() => validateAndBuildReport(fixture({ source }), settings), /INVALID_SOURCE/);
 });
 
+test('旧評価はT未適用で従来の判定を保ち、新評価はTを独立集計する', () => {
+  const old = validateAndBuildReport(fixture(), { ...settings, comparisonSettingsComplete: true });
+  assert.equal(old.formatVersion, 'codex-report-3');
+  assert.equal(old.scores.T, undefined);
+  assert.equal(old.decision.recommendation, 'buy');
+  const base = modernFixture();
+  const current = validateAndBuildReport(modernFixture({ axes: { ...base.axes,
+    T: { T1: axis(4), T2: axis(2), T3: axis(3), T4: axis(null) } } }),
+  { ...settings, comparisonSettingsComplete: true });
+  assert.equal(current.scores.T.coverage, 0.8);
+  assert.equal(current.scores.T.score, 75);
+  assert.equal(current.decision.recommendation, 'buy');
+});
+
+test('Tの評価可能割合不足・低得点・T3最低点未達は保留にする', () => {
+  const assess = axes => validateAndBuildReport(modernFixture({ axes: { ...modernFixture().axes, T: axes } }),
+    { ...settings, comparisonSettingsComplete: true });
+  const lowCoverage = assess({ T1: axis(null), T2: axis(3), T3: axis(3), T4: axis(3) });
+  assert.equal(lowCoverage.decision.recommendation, 'hold');
+  assert.ok(lowCoverage.decision.reasons.includes('TRUST_COVERAGE_LOW'));
+  const lowScore = assess({ T1: axis(2), T2: axis(2), T3: axis(2), T4: axis(2) });
+  assert.equal(lowScore.decision.recommendation, 'hold');
+  assert.ok(lowScore.decision.reasons.includes('TRUST_SCORE_BELOW_BUY'));
+  const lowT3 = assess({ T1: axis(4), T2: axis(4), T3: axis(1), T4: axis(4) });
+  assert.equal(lowT3.decision.recommendation, 'hold');
+  assert.ok(lowT3.decision.reasons.includes('TRUST_T3_BELOW_BUY'));
+});
+
+test('点数外の警告が一つでもあれば名称付き理由で見送りにする', () => {
+  const report = validateAndBuildReport(modernFixture({ warnings: [{ code: 'COPYRIGHT_INFRINGEMENT_GUIDANCE', evidence: '動画を一部だけ変えて完コピする具体手順を推奨している。' }] }),
+    { ...settings, comparisonSettingsComplete: true });
+  assert.equal(report.decision.recommendation, 'skip');
+  assert.deepEqual(report.decision.reasons, ['WARNING_COPYRIGHT_INFRINGEMENT_GUIDANCE']);
+});
+
 test('未来の評価日時を保存しない', () => {
   const future = new Date(Date.now() + 86_400_000).toISOString();
   assert.throws(() => validateAndBuildReport(fixture({ evaluatedAt: future }), settings), /INVALID_REPORT/);
@@ -223,6 +260,16 @@ test('詳細評価mdを保存し、既存評価のmdも追記を壊さず補完�
   await writeFile(saved.evaluationPath, '本人の追記', 'utf8');
   assert.deepEqual(await backfillEvaluationMarkdowns(baseDir), { saved: 0, existing: 1 });
   assert.equal(await readFile(saved.evaluationPath, 'utf8'), '本人の追記');
+});
+
+test('新形式の保存MarkdownにT軸と点数外警告を含める', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'report-trust-markdown-'));
+  const input = modernFixture({ warnings: [{ code: 'FAKE_FOLLOWER_OR_SOCKPUPPET', evidence: 'サクラ用アカウントを複数作って反応を増やす方法を具体的に勧めている。' }] });
+  const saved = await saveCodexReport({ input, settings: { ...settings, comparisonSettingsComplete: true }, baseDir });
+  const markdown = await readFile(saved.evaluationPath, 'utf8');
+  assert.match(markdown, /T 信頼性：75\.0点/);
+  assert.match(markdown, /T1 実体・実用性：3\/4点/);
+  assert.match(markdown, /サクラ・フォロワー購入の推奨/);
 });
 
 test('同じURLを別IDや追跡パラメータで二重保存しない', async () => {

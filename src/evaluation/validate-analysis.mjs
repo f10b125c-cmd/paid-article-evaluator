@@ -91,7 +91,7 @@ export function validateAnalysis(input, context) {
     && refs.every(ref => evidenceMap.get(ref) === true);
   const validProjectRefs = refs => refs.every(projectRefExists);
 
-  for (const [group, name] of [['Q', 'qualityAxes'], ['F', 'fitAxes'], ['M', 'marketingAxes']]) {
+  for (const [group, name] of [['Q', 'qualityAxes'], ['F', 'fitAxes'], ['M', 'marketingAxes'], ['T', 'trustAxes']]) {
     for (const [id, axis] of Object.entries(analysis[name])) {
       const valid = validEvidence(axis.evidenceIds, axis.score !== null)
         && validProjectRefs(axis.projectRefs)
@@ -118,6 +118,9 @@ export function validateAnalysis(input, context) {
   }
 
   const errors = [];
+  for (const [index, warning] of analysis.supplementalWarnings.entries()) {
+    if (!validEvidence(warning.evidenceIds)) errors.push({ path: `supplementalWarnings[${index}]`, code: 'WARNING_EVIDENCE_INVALID' });
+  }
   const sectionValid = (section, path) => {
     if (!section.items.length && section.emptyReason === null) errors.push({ path, code: 'EMPTY_REASON_REQUIRED' });
     if (section.items.length && section.emptyReason !== null) errors.push({ path, code: 'CONTRADICTORY_EMPTY_REASON' });

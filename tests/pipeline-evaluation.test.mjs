@@ -52,11 +52,11 @@ function modelRunner(transform=x=>x) {return async({args,input})=>{
  const value=transform(pipelineInput(data.identity));await writeFile(args[args.indexOf('-o')+1],JSON.stringify(value));
  return{code:0,elapsedMs:100,stderr:'',stdout:JSON.stringify({type:'thread.started',thread_id:'fresh-test-id'})+'\n'+JSON.stringify({type:'turn.completed',usage:{input_tokens:1200,output_tokens:1000}})};
 };}
-test('全PNGパートを渡し、入力メタ情報を維持した16軸JSONと使用量だけを保存する',async t=>{
+test('全PNGパートを渡し、入力メタ情報を維持した20軸JSONと使用量だけを保存する',async t=>{
  const f=await setup(t);let images;
  const runner=async options=>{images=options.args.filter((arg,i)=>options.args[i-1]==='-i');return modelRunner()(options)};
  const result=await evaluateStaged({...f,runner});assert.equal(images.length,2);assert.equal(result.metrics.attachedImages,2);assert.equal(result.metrics.usage.input_tokens,1200);
- const input=JSON.parse(await readFile(result.inputPath));assert.equal(input.source.unreadImageCount,0);assert.equal(Object.values(input.axes).flatMap(g=>Object.keys(g)).length,16);assert.equal(input.purchasedContentRead,false);assert.equal(result.publicComplete,true);
+ const input=JSON.parse(await readFile(result.inputPath));assert.equal(input.source.unreadImageCount,0);assert.equal(Object.values(input.axes).flatMap(g=>Object.keys(g)).length,20);assert.equal(input.purchasedContentRead,false);assert.equal(result.publicComplete,true);
  assert.equal((await readdir(join(f.cwd,'.codex-runtime/incoming'))).length,1);
 });
 test('モデルが記事ID・URL・観測範囲を変えても、保存前に取得済みの正規値へ戻し差分項目だけ記録する',async t=>{

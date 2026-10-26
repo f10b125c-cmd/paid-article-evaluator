@@ -1,6 +1,6 @@
 # 公開無料部分の評価手順書 v1.28
 
-> 2026-10-18：本書のチャット内実行手順・手順書の毎回再読・手動撮影確認は旧方式の参照用です。スクリプト版P3の実行手順は [pipeline-operations.md](pipeline-operations.md)、採点基準の正本と変更時の同期方法は [evaluation-criteria-maintenance.md](evaluation-criteria-maintenance.md) を参照します。公開範囲・コピー制限を守る原則、16軸の根拠と保存品質の要件は引き続き適用します。
+> 2026-10-26：本書のチャット内実行手順と16軸の表は旧方式の参照用です。スクリプト版P3の実行手順は [pipeline-operations.md](pipeline-operations.md)、現行の20軸・補足警告の基準は [02-evaluation-policy.md](02-evaluation-policy.md)、変更時の同期手順は [evaluation-criteria-maintenance.md](evaluation-criteria-maintenance.md) を参照してください。公開範囲・コピー制限を守る原則は引き続き適用します。
 
 更新日：2026-10-17。**このファイルは利用者が後から編集して渡すための運用手順書**。Brain・note・Tipsの単発有料記事を、どのCodexモデルでも同じ順序と根拠で評価するために使う。モデルの文章と採点の完全一致は保証できない。公開ページの変更や画像の読取差も結果に影響する。差を小さくするため、各点数を以下の観測・基準・保存検証に結び付ける。
 

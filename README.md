@@ -4,7 +4,7 @@
 
 Brain・note・Tipsの記事の無料公開部分を要約し、記事の評価と自分のプロジェクトへの適合性を分けて示す。価格・予算・前提条件を合わせて、購入推奨・保留・見送りを判定する。
 
-毎時0分にBrain・note・Tipsの未評価記事を処理し、23時分に新着各50件・人気各8件を収集する。評価・保存・Cloudflare D1の内容照合まで行い、朝6時以降も未完了なら続ける。定期実行は記事評価アプリ用のLunaスレッドを使う。運用手順は[パイプライン仕様](docs/pipeline-operations.md)。100点満点の点数と約60字の概要をコンパクトに表示し、詳細画面で16軸の根拠や別の執筆参考ノートを読める。購入済み記事の一覧と元画像はCloudflareへ同期しない。
+毎時0分にBrain・note・Tipsの未評価記事を処理し、23時分に新着各50件・人気各8件を収集する。評価・保存・Cloudflare D1の内容照合まで行い、朝6時以降も未完了なら続ける。定期実行は記事評価アプリ用のLunaスレッドを使う。運用手順は[パイプライン仕様](docs/pipeline-operations.md)。100点満点の点数と約60字の概要をコンパクトに表示し、詳細画面でQ/F/M/Tの20軸と点数外の警告、別の執筆参考ノートを読める。ホーム総合点は従来どおりQ/Fの平均。購入済み記事の一覧と元画像はCloudflareへ同期しない。
 
 手動更新は `npm run collect:candidates` → `npm run queue:evaluation -- --limit=20` → 評価・保存 → `npm run cloudflare:sync`。ローカル確認は `npm run app`。収集元と失敗条件は `.app-data/discovery/state.json`、未評価の持ち越しは `.app-data/discovery/evaluation-queue.json` に残る。
 
@@ -23,7 +23,7 @@ Brain・note・Tipsの記事の無料公開部分を要約し、記事の評価�
 | [判定・検証・別.md保存の実装記録](docs/13-evaluation-core.md) | 今回動いた範囲、57テスト、架空ノート、暫定ルール、残る本体統合 |
 | [Gemini API接続処理](docs/14-gemini-connection.md) | 送信・検証・解析枠予約、70テスト、確認した無料枠、キー作成直前の状態、初回試験コマンド |
 | [Codex定期評価の実行仕様](docs/15-codex-scheduled-evaluation.md) | 23時の新着各50件・人気各8件収集、6時報告後も続行、中断後の再開と完了条件 |
-| [公開無料部分の評価手順書](docs/17-evaluation-procedure.md) | モデルを変えても同じ根拠で採点するための編集可能な作業手順・16軸基準・保存前チェック |
+| [公開無料部分の評価手順書](docs/17-evaluation-procedure.md) | モデルを変えても同じ根拠で採点するための作業手順。現行20軸の基準は評価方針を参照 |
 | [Cloudflare配信と同期](docs/16-cloudflare-deployment.md) | Worker・D1・Accessの構成、配備手順、夜間の差分同期 |
 | [サイト調査](docs/05-source-research.md) | 公式情報で確認できた事実と、取得方法の未検証事項 |
 | [プロジェクト設定票](docs/06-project-profile.md) | あなたの目的・課題・既知の知識・予算の登録項目 |

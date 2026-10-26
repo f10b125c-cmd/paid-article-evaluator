@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleCloudflareRequest, verifyAccess } from '../src/cloudflare/worker.mjs';
-import { buildSyncBatch } from '../src/cloudflare/sync-sql.mjs';
+import { buildSyncBatch, syncRecordPayload } from '../src/cloudflare/sync-sql.mjs';
 
 const report = {
+  formatVersion: 'codex-report-4', warnings: [{ code: 'FABRICATED_LIVED_EXPERIENCE', evidence: '実体験ではない架空プロフィールを本人の経験として語るよう指示している。' }],
   id: 'note-fixture', article: { site: 'note', title: "読者の'悩み", url: 'https://note.com/example/n/sample', author: '例示' },
   evaluatedAt: '2026-09-19T10:00:00.000Z', summary: '公開部分だけの例',
-  scores: { Q: { score: 75 }, F: { score: 50 }, M: { score: 60 } },
+  scores: { Q: { score: 75 }, F: { score: 50 }, M: { score: 60 }, T: { score: 65, coverage: 1 } },
   decision: { recommendation: 'hold', certainty: 'low', reasons: ['SCORE_BELOW_BUY'] },
   source: { priceJPY: 980 }, projectSettingsVersion: 5,
-  axes: { Q: {}, F: {}, M: {} },
+  axes: { Q: {}, F: {}, M: {}, T: {} },
 };
 const record = { report, evaluationMarkdown: `元記事URL：${report.article.url}\n#### Q1 説明：3/4点\n具体的な評価`, writingNoteMarkdown: '執筆の参考' };
 const discovery = { version: 1, observedAt: '2026-10-01T00:00:00Z',
@@ -177,6 +178,10 @@ test('同期SQLは記事中の引用符を安全に保持し、再実行では�
   assert.equal(initial.changedReports, 1);
   assert.match(initial.sql, /読者の''悩み/);
   assert.match(initial.sql, /project_settings_version/);
+  const payload = syncRecordPayload({ report, evaluationMarkdown: record.evaluationMarkdown, writingNoteMarkdown: record.writingNoteMarkdown });
+  assert.equal(JSON.parse(payload.summaryJson).scores.T.score, 65);
+  assert.equal(JSON.parse(payload.summaryJson).warnings[0].code, 'FABRICATED_LIVED_EXPERIENCE');
+  assert.equal(JSON.parse(payload.reportJson).axes.T === undefined, false);
   const repeated = buildSyncBatch([record], 5, initial.manifest);
   assert.equal(repeated.changedReports, 0); assert.equal(repeated.sql, '');
   const changed = buildSyncBatch([{ ...record, writingNoteMarkdown: '追記した執筆の参考' }], 5, initial.manifest);

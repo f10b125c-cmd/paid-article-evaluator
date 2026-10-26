@@ -1,13 +1,15 @@
-export const policyVersion = '0.5-draft';
+export const policyVersion = '0.6-draft';
 export const axisWeights = Object.freeze({
   Q: Object.freeze({ Q1: 15, Q2: 30, Q3: 25, Q4: 20, Q5: 10 }),
   F: Object.freeze({ F1: 35, F2: 25, F3: 15, F4: 15, F5: 10 }),
   M: Object.freeze({ M1: 20, M2: 15, M3: 15, M4: 20, M5: 15, M6: 15 }),
+  T: Object.freeze({ T1: 25, T2: 25, T3: 30, T4: 20 }),
 });
-export const thresholds = Object.freeze({ qualityBuy: 70, fitBuy: 75,
+export const thresholds = Object.freeze({ qualityBuy: 70, fitBuy: 75, trustBuy: 70,
   qualitySkip: 40, fitSkip: 50, coverage: 0.8 });
 export const requiredAxisMinimums = Object.freeze({ Q2: 2, Q3: 2,
   F1: 3, F2: 3, F3: 2, F4: 2, F5: 2 });
+export const requiredTrustAxisMinimums = Object.freeze({ T3: 2 });
 export const projectFieldNames = Object.freeze(['goal', 'currentProblem', 'desiredKnowledge',
   'deliverables', 'primaryChannels', 'secondaryChannels', 'monetizationGoals', 'targetTheme',
   'stage', 'experience', 'tools', 'knownKnowledge', 'learningGaps', 'useBy', 'availableTime']);

@@ -1,6 +1,6 @@
 import { axisWeights, projectFieldNames } from './policy.mjs';
 
-export const analysisFormatVersion = '1.0-draft';
+export const analysisFormatVersion = '1.1-draft';
 export const reportLimits = Object.freeze({ maxJsonCharacters: 100_000, maxQuotedCharacters: 300 });
 const text = (maxLength = 1600) => ({ type: 'string', minLength: 1, maxLength });
 const nullableText = (maxLength = 1600) => ({ type: ['string', 'null'], minLength: 1, maxLength });
@@ -14,7 +14,7 @@ const example = object({ id: text(80), label: enumeration(['rewrite', 'applicati
   text: text(3000), assumptions: { ...array(text()), minItems: 1 }, effectVerified: { type: 'boolean', enum: [false] } });
 const finding = object({ id: text(80), kind: enumeration(['observation', 'interpretation']),
   observation: text(), reason: text(), impact: text(), evidenceIds: refs(), projectRefs: refs(),
-  relatedAxes: array(enumeration(axisIds), 16), exampleId: nullableText(80), conditions: array(text()) });
+  relatedAxes: array(enumeration(axisIds), 20), exampleId: nullableText(80), conditions: array(text()) });
 const improvement = object({ findingId: text(80), priority: enumeration(['high', 'medium', 'low']),
   reason: text(), target: text(), revision: text(), exampleId: text(80), expectedChange: text(), verificationNeeds: array(text()) });
 const counterargument = object({ id: text(80), claim: text(), evidenceIds: refs(), fairInterpretation: text(),
@@ -38,6 +38,9 @@ export const analysisSchema = object({
   qualityAxes: object(Object.fromEntries(Object.keys(axisWeights.Q).map(id => [id, axis]))),
   fitAxes: object(Object.fromEntries(Object.keys(axisWeights.F).map(id => [id, axis]))),
   marketingAxes: object(Object.fromEntries(Object.keys(axisWeights.M).map(id => [id, axis]))),
+  trustAxes: object(Object.fromEntries(Object.keys(axisWeights.T).map(id => [id, axis]))),
+  supplementalWarnings: array(object({ code: enumeration(['UNQUALIFIED_DIVINATION_OR_TREATMENT', 'FAKE_FOLLOWER_OR_SOCKPUPPET',
+    'FABRICATED_LIVED_EXPERIENCE', 'COPYRIGHT_INFRINGEMENT_GUIDANCE']), observation: text(), evidenceIds: refs() }), 4),
   paidOfferChecks: object({ PO1: check, PO2: check }),
   prerequisites: array(object({ text: text(), basis: enumeration(['explicit', 'inferred']), required: { type: 'boolean' },
     evidenceIds: refs(), conflictConstraintId: nullableText(80) })),
@@ -47,7 +50,7 @@ export const analysisSchema = object({
   authorIntentions: section(intention),
   supplementalChecks: array(object({ key: enumeration(['logic', 'reproducibility', 'practice', 'cost', 'freshness', 'alternatives', 'expectations']),
     status: enumeration(['observed', 'unknown', 'not_applicable']), observation: text(), evidenceIds: refs(),
-    relatedAxes: array(enumeration(axisIds), 16), unknowns: array(text()) }), 7),
+    relatedAxes: array(enumeration(axisIds), 20), unknowns: array(text()) }), 7),
   authoredExamples: array(example, 30),
   writingLearnings: object({
     takeaways: section(object({ text: text(), origin: enumeration(['source', 'interpretation', 'supplement']), evidenceIds: refs() })),

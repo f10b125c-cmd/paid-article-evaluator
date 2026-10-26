@@ -15,6 +15,8 @@ const reasonLabels = {
   OVER_PREFERRED_BUDGET: '通常予算の2,000円を超えています', SCORE_BELOW_BUY: '記事の質か適合が購入基準に届いていません',
   PAID_OFFER_UNCLEAR: '有料部分で得られるものが十分に明確ではありません',
   EXPECTED_NOVELTY_UNKNOWN_OR_ABSENT: '既知の内容との差が確認できません', BUY_CRITERIA_MET: '現在の購入条件を満たしています',
+  TRUST_COVERAGE_LOW: 'Tの評価可能割合が80%未満です', TRUST_SCORE_BELOW_BUY: 'Tの重み付き点が70点未満です',
+  TRUST_T3_BELOW_BUY: 'T3の点数が2点未満です',
   ALREADY_OWNED: '購入済みの記事なので、買い直しを避けます',
   POSSIBLY_ALREADY_OWNED: '購入済み一覧の題名・作者と一致する可能性があります。元記事で同一性を確認してください',
 };
@@ -66,11 +68,14 @@ function renderMarkdown(text) {
 function renderAxes(report) {
   const root = el('section', undefined, 'axis-section');
   root.append(el('h3', '項目別の採点と評価'), el('p', '各項目は5点満点。保存済みの0〜4点を同じ割合で換算し、小数第1位まで表示しています。未評価は0点にせず、集計から除外します。', 'detail-meta'));
-  for (const group of ['Q', 'F', 'M']) {
+  for (const group of ['Q', 'F', 'M', 'T']) {
     const section = el('section', undefined, 'axis-group');
-    section.append(el('h4', `${group} ${groupLabels[group]}：${score(report.scores[group])}/100点`));
+    section.append(el('h4', `${group} ${groupLabels[group]}：${group === 'T' && report.scores.T?.score == null ? '未評価' : `${score(report.scores[group])}/100点`}`));
     const list = el('div', undefined, 'axis-list');
-    for (const [id, item] of Object.entries(report.axes[group])) {
+    const items = report.axes[group] ?? Object.fromEntries(['T1','T2','T3','T4'].map(id => [id, {
+      score: null, reason: 'この評価はT導入前に保存されたため、過去評価を再計算していません。',
+    }]));
+    for (const [id, item] of Object.entries(items)) {
       const card = el('article', undefined, 'axis-card'), header = el('div', undefined, 'axis-card-header');
       const fivePointScore = axisScoreOfFive(item.score);
       header.append(el('strong', `${id} ${axisLabels[id] ?? id}`), el('span', fivePointScore === null ? '未評価' : `${fivePointScore}/5点`, 'axis-score'));
@@ -78,12 +83,25 @@ function renderAxes(report) {
     }
     section.append(list); root.append(section);
   }
+  const warnings = el('section', undefined, 'warning-section');
+  warnings.append(el('h4', '点数とは別の補足警告'));
+  const warningNames = { UNQUALIFIED_DIVINATION_OR_TREATMENT: '資格・実績のない占い鑑定販売・施術の推奨',
+    FAKE_FOLLOWER_OR_SOCKPUPPET: 'サクラ・フォロワー購入の推奨', FABRICATED_LIVED_EXPERIENCE: '実体験を偽るキャラ設計',
+    COPYRIGHT_INFRINGEMENT_GUIDANCE: '著作権侵害の指南' };
+  if (report.warnings === undefined) warnings.append(el('p', '旧評価のため警告は未判定です。'));
+  else if (!report.warnings.length) warnings.append(el('p', '該当する警告はありません。'));
+  else {
+    const warningList = el('ul');
+    for (const warning of report.warnings) warningList.append(el('li', `${warningNames[warning.code] ?? warning.code}：${warning.evidence}`));
+    warnings.append(warningList);
+  }
+  root.append(warnings);
   return root;
 }
 const score = value => value?.score === null || value?.score === undefined ? '—' : value.score.toFixed(1);
 function renderMiniGraph(scores, className = '') {
   const graph = el('div', undefined, `mini-graph ${className}`.trim());
-  for (const [key, name] of [['Q', '記事品質'], ['F', 'あなたへの適合'], ['M', '販売設計']]) {
+  for (const [key, name] of [['Q', '記事品質'], ['F', 'あなたへの適合'], ['M', '販売設計'], ['T', '信頼性']]) {
     const value = scores?.[key]?.score;
     const row = el('div', undefined, `mini-metric metric-${key.toLowerCase()}`);
     const heading = el('div', undefined, 'metric-heading');
@@ -345,7 +363,13 @@ async function show(id) {
   const stale = Number.isInteger(currentSettingsVersion) && report.projectSettingsVersion !== currentSettingsVersion
     ? el('p', `この評価は設定v${report.projectSettingsVersion}で作成。現在はv${currentSettingsVersion}です。適合性と購入判断は再評価が必要です。`, 'stale-warning') : null;
   const reasons = el('ul', undefined, 'reasons');
-  for (const code of report.decision.reasons) reasons.append(el('li', reasonLabels[code] ?? (code.startsWith('AXIS_MINIMUM_') ? `${code.slice(-2)}の最低基準に届いていません` : code)));
+  const warningNames = { UNQUALIFIED_DIVINATION_OR_TREATMENT: '資格・実績のない占い鑑定販売・施術の推奨',
+    FAKE_FOLLOWER_OR_SOCKPUPPET: 'サクラ・フォロワー購入の推奨', FABRICATED_LIVED_EXPERIENCE: '実体験を偽るキャラ設計',
+    COPYRIGHT_INFRINGEMENT_GUIDANCE: '著作権侵害の指南' };
+  for (const code of report.decision.reasons) {
+    const warning = code.startsWith('WARNING_') ? warningNames[code.slice('WARNING_'.length)] : null;
+    reasons.append(el('li', warning ? `補足警告：${warning}` : reasonLabels[code] ?? (code.startsWith('AXIS_MINIMUM_') ? `${code.slice(-2)}の最低基準に届いていません` : code)));
+  }
   const price = el('p', `評価時の価格：${report.source.priceJPY === null ? '未確認' : `¥${report.source.priceJPY.toLocaleString('ja-JP')}`}。価格確認：${report.source.priceObservedAt ? new Date(report.source.priceObservedAt).toLocaleString('ja-JP') : '未確認'}。現在の販売条件は元記事で再確認してください。`, 'detail-meta');
   const unreadImageLabel = report.source.unreadImageCount === null ? '未確認' : `${report.source.unreadImageCount}枚`;
   const scope = el('p', `対象：公開無料部分のみ（有料部分は未読）。読み取り範囲：${report.source.scopeStatus === 'verified_public' ? '確認済み' : '一部除外あり'}。未解析画像：${unreadImageLabel}。`, 'detail-meta');

@@ -19,6 +19,7 @@ test('条件が揃う架空例で購入推奨、Q/F/Mを別計算する', () => 
   assert.equal(result.scores.Q.score, 75);
   assert.equal(result.scores.F.score, 75);
   assert.equal(result.scores.M.score, 75);
+  assert.equal(result.scores.T.score, 75);
   assert.equal(result.certainty, 'high');
 });
 for (const [price, expected] of [[2000, 'buy'], [2001, 'hold'], [3000, 'hold'], [3001, 'skip']]) {
@@ -109,6 +110,25 @@ test('評価可能割合80%は推奨可能、最低軸点は高い総点で相�
   }).result;
   assert.equal(minimum.scores.Q.score, 77.5); assert.equal(minimum.recommendation, 'hold');
   assert.ok(minimum.reasonCodes.includes('AXIS_MINIMUM_Q2'));
+});
+
+test('Tの評価可能割合不足は保留し、補足警告は点数と別に見送りにする', () => {
+  const lowCoverage = evaluate(raw => { raw.trustAxes.T1.score = null; }).result;
+  assert.equal(lowCoverage.scores.T.coverage, 0.75);
+  assert.equal(lowCoverage.recommendation, 'hold');
+  assert.ok(lowCoverage.reasonCodes.includes('TRUST_COVERAGE_LOW'));
+  const warning = evaluate(raw => {
+    raw.supplementalWarnings = [{ code: 'FAKE_FOLLOWER_OR_SOCKPUPPET',
+      observation: '架空アカウントを複数作り、購入者を装って反応を増やすよう指南している。', evidenceIds: ['e1'] }];
+    raw.marketingAxes.M6.score = 4;
+    raw.trustAxes.T3.score = 1;
+  }).result;
+  assert.equal(warning.recommendation, 'skip');
+  assert.ok(warning.reasonCodes.includes('WARNING_FAKE_FOLLOWER_OR_SOCKPUPPET'));
+  assert.equal(warning.scores.M.score, 78.75);
+  const noWarning = evaluate(raw => { raw.marketingAxes.M6.score = 4; raw.trustAxes.T3.score = 1; }).result;
+  assert.equal(noWarning.recommendation, 'hold');
+  assert.ok(noWarning.reasonCodes.includes('TRUST_T3_BELOW_BUY'));
 });
 test('明示の必須条件と登録された不可能条件だけを衝突とする', () => {
   for (const [basis, expected] of [['explicit', 'skip'], ['inferred', 'buy']]) {

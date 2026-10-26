@@ -1,4 +1,4 @@
-export const groupLabels = Object.freeze({ Q: '記事品質', F: 'プロジェクト適合', M: '販売設計' });
+export const groupLabels = Object.freeze({ Q: '記事品質', F: 'プロジェクト適合', M: '販売設計', T: '信頼性' });
 export const axisLabels = Object.freeze({
   Q1: 'テーマと対象読者の明確さ', Q2: '説明の具体性', Q3: '主張を支える説明',
   Q4: '適用条件と限界の説明', Q5: '構成と読みやすさ',
@@ -6,4 +6,5 @@ export const axisLabels = Object.freeze({
   F4: '既知の知識との差分', F5: '時期・作業時間との適合',
   M1: '対象読者と悩みの具体性', M2: '読後の価値と変化', M3: '選ぶ理由と差別化',
   M4: '信頼材料と説明の誠実さ', M5: '商品内容と価格の説明', M6: '理解から購入までの導線',
+  T1: '実体・実用性', T2: '検証可能性', T3: '誠実さ・煽りの少なさ', T4: '商品としての妥当性',
 });

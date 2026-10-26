@@ -49,6 +49,7 @@ export function makeAnalysis() {
       { id: 'e2', paragraphId: 'p2', quote: 'チェック表とプロフィール例文' },
     ],
     qualityAxes: axes('Q'), fitAxes: axes('F'), marketingAxes: axes('M'),
+    trustAxes: axes('T'), supplementalWarnings: [],
     paidOfferChecks: {
       PO1: { value: true, reason: 'プロフィール案に使う表と例文の提供予定を特定できる。', evidenceIds: ['e2'], projectRefs: [] },
       PO2: { value: true, reason: '登録された未習得領域に対応する提供予定がある。', evidenceIds: ['e2'], projectRefs: ['learningGaps'] },
