@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm, readdir, utimes } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { runPipeline, retryStep, fatalTransition, cleanOwnedStages, quarantineStaleManualStages, prepareMorning, collectionIncomplete, commandFailure, retryDue, technicalRetry, estimateNextArticleReserveMs, estimateSyncReserveMs, repeatedFailureRetryAfter } from '../src/pipeline/manager.mjs';
+import { runPipeline, retryStep, fatalTransition, cleanOwnedStages, quarantineStaleManualStages, prepareMorning, previousNightClamshellSleepTimes, collectionIncomplete, commandFailure, retryDue, technicalRetry, estimateNextArticleReserveMs, estimateSyncReserveMs, repeatedFailureRetryAfter } from '../src/pipeline/manager.mjs';
 import { notificationAction, enqueueNotification } from '../src/pipeline/notifications.mjs';
 import { runLease } from '../src/operations/control.mjs';
 import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
@@ -287,7 +287,12 @@ test('6時前は作成せず、6時以降は日付ごと1回、未取得バッ�
   await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/schedule.json'), { enabledFrom: '2026-10-18T00:00:00Z' });
   await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/latest-run.json'), { startedAt: '2026-10-20T12:00:00Z', endedAt: '2026-10-20T12:01:00Z' });
   await atomicJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'), { fatal: { code: 'STAGING_CAPACITY', count: 13 } });
-  assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'prepared');
+  const pmsetLog = [
+    "2026-10-20 21:48:03 +0900 Sleep Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active",
+    "2026-10-20 22:05:00 +0900 Sleep Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active",
+    "2026-10-21 06:01:00 +0900 Sleep Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active",
+  ].join('\n');
+  assert.equal((await prepareMorning({ cwd: f.cwd, now: morning, sleepLogReader: async () => pmsetLog })).status, 'prepared');
   assert.equal((await prepareMorning({ cwd: f.cwd, now: morning })).status, 'already_prepared');
   const result = await notificationAction('claim', { cwd: f.cwd });
   assert.equal(result.delivery.length, 1); assert.match(result.delivery[0].body, /2026-10-20（未取得）/);
@@ -295,6 +300,16 @@ test('6時前は作成せず、6時以降は日付ごと1回、未取得バッ�
   assert.match(result.delivery[0].body, /実行監視：異常/);
   assert.match(result.delivery[0].body, /3時間以上空いています/);
   assert.match(result.delivery[0].body, /処理停止：STAGING_CAPACITY が13起動連続/);
+  assert.match(result.delivery[0].body, /実行監視：異常[\s\S]*ふたが閉じられてスリープ（21:48）/);
+});
+test('Clamshell Sleepの時刻だけを前日18時から朝報告時刻まで抽出する', () => {
+  const log = [
+    "2026-10-26 17:59:59 +0900 Sleep Entering Sleep state due to 'Clamshell Sleep'",
+    "2026-10-26 22:12:04 +0900 Sleep Entering Sleep state due to 'Clamshell Sleep'",
+    "2026-10-27 00:30:00 +0900 Sleep Entering Sleep state due to 'Clamshell Sleep'",
+    "2026-10-27 06:01:00 +0900 Sleep Entering Sleep state due to 'Clamshell Sleep'",
+  ].join('\n');
+  assert.deepEqual(previousNightClamshellSleepTimes(log, { day: '2026-10-27', through: new Date('2026-10-26T21:00:00Z') }), ['22:12', '00:30']);
 });
 test('通知を同時にclaimしても二重配送せず、実際の配信確認なしにsentにしない', async t => {
   const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'test', kind: 'fatal', body: '架空の通知' });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { dispatchPendingNotifications } from '../src/pipeline/notification-dispatch.mjs';
 import { notificationAction, enqueueNotification, ensurePrivateDatabaseFile } from '../src/pipeline/notifications.mjs';
 import { loadPipelineConfig } from '../src/pipeline/evaluate.mjs';
@@ -87,16 +88,26 @@ test('通知待ちがあれば既存Lunaスレッドをresumeし、実際の最�
   assert.equal(JSON.stringify(receipt).includes(message.body), false);
 });
 
-test('resumeが失敗したときは通知をsentにせず、失敗記録を残す', async t => {
+test('resume失敗はclaimedからpendingへ戻し、次回の成功でsentにする。stderr本文も保存する', async t => {
   const f = await setup(t); await enqueueNotification({ cwd: f.cwd, id: 'fatal-test', kind: 'fatal', body: '架空のエラー通知' });
+  const claimed = await notificationAction('claim', { cwd: f.cwd, now: f.now });
+  assert.equal(claimed.delivery.length, 1);
   await assert.rejects(dispatchPendingNotifications({ ...f, runner: async () => ({ code: 1, stderr: 'unavailable' }) }), { code: 'NOTIFICATION_RESUME_FAILED' });
   const queue = await notificationAction('peek', { cwd: f.cwd });
-  assert.equal(queue.pendingCount, 0); assert.equal(queue.claimed.length, 1);
-  assert.equal(queue.claimed[0].id, 'fatal-test');
+  assert.equal(queue.pendingCount, 1); assert.equal(queue.claimed.length, 0);
   const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8'));
   assert.equal(receipt.status, 'failed'); assert.equal(receipt.runner.exitCode, 1);
   assert.equal(receipt.runner.stderrBytes, Buffer.byteLength('unavailable'));
-  assert.equal(JSON.stringify(receipt).includes('unavailable'), false);
+  assert.equal(receipt.runner.stderr, 'unavailable'); assert.equal(receipt.runner.stderrTruncated, false);
+  assert.equal(receipt.retriedNotificationCount, 1);
+
+  const delivered = await dispatchPendingNotifications({ ...f, runner: resumeRunner(f) });
+  assert.equal(delivered.status, 'delivered'); assert.equal(delivered.confirmedDeliveredCount, 1);
+  const finalQueue = await notificationAction('peek', { cwd: f.cwd });
+  assert.equal(finalQueue.pendingCount, 0); assert.equal(finalQueue.claimed.length, 0);
+  const db = new DatabaseSync(join(f.cwd, '.codex-runtime/pipeline/notifications.sqlite'));
+  try { assert.equal(db.prepare('SELECT status FROM notifications WHERE id=?').get('fatal-test').status, 'sent'); }
+  finally { db.close(); }
 });
 
 test('CLI終了コードが非0でも実際の最終回答が保存されていれば配信済みと確認する', async t => {
@@ -107,7 +118,7 @@ test('CLI終了コードが非0でも実際の最終回答が保存されてい�
   assert.equal(queue.pendingCount, 0); assert.equal(queue.claimed.length, 0);
   const receipt = JSON.parse(await readFile(join(f.cwd, '.codex-runtime/pipeline/notification-dispatch/2026-10-20.json'), 'utf8'));
   assert.equal(receipt.status, 'delivered'); assert.equal(receipt.runner.exitCode, 1);
-  assert.equal(JSON.stringify(receipt).includes('private runner diagnostic'), false);
+  assert.equal(receipt.runner.stderr, 'private runner diagnostic');
 });
 
 test('回答と配信確認コメントが揃わない通知はclaimedのままにする', async t => {

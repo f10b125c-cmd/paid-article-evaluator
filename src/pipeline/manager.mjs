@@ -25,6 +25,8 @@ const maxArticleLookaheadMs = 300_000;
 const minimumSyncRateSampleCount = 5;
 const syncSafetyFactor = 1.5;
 const syncCommandOverheadMs = 30_000;
+const pmsetCommand = process.platform === 'darwin' ? '/usr/bin/pmset' : 'pmset';
+let pmsetLogPromise;
 export const collectionIncomplete = batch => !batch || ['brain', 'note', 'tips'].some(site => ['new', 'popular']
   .some(kind => !['target_reached', 'disabled'].includes(batch.coverage?.[`${site}_${kind}`]?.status)));
 export function safeFailure(error) {
@@ -229,7 +231,40 @@ async function refreshedQueue(cwd, now) {
   });
 }
 
-export async function prepareMorning({ cwd, now = new Date(), persist = atomicJSON }) {
+export function previousNightClamshellSleepTimes(log, { day, through = new Date() }) {
+  const dayStart = Date.parse(`${day}T00:00:00+09:00`);
+  if (!Number.isFinite(dayStart)) return [];
+  const from = dayStart - 6 * 3600_000; // Previous day at 18:00 JST.
+  const end = through instanceof Date ? through.getTime() : Date.parse(through);
+  if (!Number.isFinite(end)) return [];
+  const events = new Map();
+  for (const line of String(log ?? '').split(/\r?\n/)) {
+    if (!/Entering Sleep state due to ['"]Clamshell Sleep['"]/i.test(line)) continue;
+    const stamp = line.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})/);
+    if (!stamp) continue;
+    const offset = `${stamp[3].slice(0, 3)}:${stamp[3].slice(3)}`;
+    const time = Date.parse(`${stamp[1]}T${stamp[2]}${offset}`);
+    if (time < from || time > end) continue;
+    events.set(Math.floor(time / 60_000), stamp[2].slice(0, 5));
+  }
+  return [...events.entries()].sort(([left], [right]) => left - right).map(([, hhmm]) => hhmm);
+}
+
+async function readPmsetLog() {
+  if (!pmsetLogPromise) pmsetLogPromise = (async () => {
+    const filter = `${pmsetCommand} -g log | /usr/bin/grep -F \"Entering Sleep state due to 'Clamshell Sleep'\"`;
+    const result = await runCommand({ executable: '/bin/sh', args: ['-c', filter], timeoutMs: 30_000,
+      maxBytes: 1024 * 1024 });
+    const noMatches = result.code === 1 && !result.stderr;
+    if (result.code !== 0 && !noMatches || result.timedOut || result.outputLimit || result.aborted)
+      throw Object.assign(new Error('PMSET_LOG_UNAVAILABLE'), { code: 'PMSET_LOG_UNAVAILABLE' });
+    return result.stdout;
+  })();
+  try { return await pmsetLogPromise; }
+  catch (error) { pmsetLogPromise = undefined; throw error; }
+}
+
+export async function prepareMorning({ cwd, now = new Date(), persist = atomicJSON, sleepLogReader = readPmsetLog }) {
   const localHour = new Date(now.getTime() + 9 * 3600_000).getUTCHours();
   if (localHour < 6) return { status: 'before_06' };
   const day = tokyoDay(now), directory = join(cwd, '.codex-runtime/pipeline/morning');
@@ -253,7 +288,13 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
     interruptedRuns: await listInterruptedRuns(runtime, { from: yesterdayStart, through: now.getTime() }),
     now,
   });
-  const healthLine = health.issues.length ? `\n\n実行監視：異常\n${health.issues.join('\n')}` : '';
+  let sleepTimes = [], sleepReadFailed = false;
+  try { sleepTimes = previousNightClamshellSleepTimes(await sleepLogReader(), { day, through: now }); }
+  catch { sleepReadFailed = true; }
+  const monitorIssues = [...health.issues, ...(sleepReadFailed ? ['pmset -g log を確認できませんでした。'] : [])];
+  const sleepLine = sleepTimes.length ? `ふたが閉じられてスリープ（${sleepTimes.join('、')}）` : '';
+  const healthLine = monitorIssues.length || sleepLine
+    ? `\n\n実行監視${monitorIssues.length ? '：異常' : ''}\n${[...monitorIssues, sleepLine].filter(Boolean).join('\n')}` : '';
   const fatal = (await readJSON(join(runtime, 'state.json'), {}))?.fatal;
   const capacityStopLine = fatal?.code === 'STAGING_CAPACITY' && fatal.count >= 2
     ? `\n\n処理停止：STAGING_CAPACITY が${fatal.count}起動連続しています。P3用stagingの容量を確認してください。` : '';
