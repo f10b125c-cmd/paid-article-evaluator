@@ -10,7 +10,7 @@ import { atomicJSON } from '../src/operations/batches.mjs';
 import { syncRecordPayload } from '../src/cloudflare/sync-sql.mjs';
 import { verifySyncedRecords } from '../src/cloudflare/verify-sync.mjs';
 import { previousTokyoDay, articleEvaluationState, summarizeBatch } from '../src/app/public/batch-view.mjs';
-import { parseWranglerResponse } from '../src/cloudflare/d1-command.mjs';
+import { parseWranglerResponse, classifyWranglerFailure, safeWranglerStderrTail } from '../src/cloudflare/d1-command.mjs';
 
 const url = 'https://note.com/example/n/sample';
 const snapshot = at => ({ version: 1, observedAt: at, new: { brain: [], note: [{ site: 'note', url, title: 'テスト記事', genre: 'SNS' }], tips: [] },
@@ -34,6 +34,23 @@ test('Wranglerの進捗付きファイル書込み応答を読み、失敗・途
     assert.match(error.message, /D1_INVALID_RESPONSE/); assert.equal(error.diagnostics.parsedArrayCount, 0);
     assert.equal(JSON.stringify(error.diagnostics).includes('success'), false); return true;
   });
+});
+
+test('WranglerのOAuth切れを認証エラーに分類し、stderr末尾から秘密値を伏せる', () => {
+  assert.equal(classifyWranglerFailure({ stderr: 'Set CLOUDFLARE_API_TOKEN or run wrangler login' }), 'AUTHENTICATION');
+  assert.equal(classifyWranglerFailure({ stderr: 'You are not logged in' }), 'AUTHENTICATION');
+  assert.equal(classifyWranglerFailure({ stderr: 'Error: ENOTFOUND api.cloudflare.com' }), 'DNS');
+  const safe = safeWranglerStderrTail([
+    'Error: CLOUDFLARE_API_TOKEN=super-secret-token',
+    'Authorization: Bearer abc.def.ghi',
+    '{"accessToken":"another-secret","clientSecret":"third-secret"}',
+    '--api-token=flag-secret',
+    'Please run npx wrangler login',
+  ].join('\n'));
+  assert.match(safe, /npx wrangler login/);
+  assert.match(safe, /\[REDACTED\]/);
+  assert.doesNotMatch(safe, /super-secret-token|abc\.def\.ghi|another-secret|third-secret|flag-secret/);
+  assert.match(safeWranglerStderrTail('x'.repeat(5000)), /stderr末尾4096バイト/);
 });
 
 test('予定23時の日付と翌朝に見る日付は日本時間で判定する', () => {

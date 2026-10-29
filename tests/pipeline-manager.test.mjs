@@ -460,6 +460,31 @@ test('D1の実エラーは安全なコードに限定して記録し、DNSと内
     ['Error: D1_READBACK_MISMATCH:private-id', 'D1_READBACK_MISMATCH'], ['an arbitrary long error with private data', 'SYNC_FAILED']])
     assert.equal(commandFailure({ stderr }, 'SYNC'), expected);
 });
+test('Wrangler OAuth失効のstderr診断をrun記録に残し、朝報告と通知にlogin手順を出す', async t => {
+  const f = await setup(t, 1);
+  const safeTail = 'Please run npx wrangler login. CLOUDFLARE_API_TOKEN=[REDACTED]';
+  const runner = async options => options.args[0].endsWith('/sync-cloudflare.mjs')
+    ? { code: 1, stdout: '', stderr: JSON.stringify({ code: 'D1_COMMAND_FAILED:AUTHENTICATION',
+      diagnostics: { wranglerStderrTail: safeTail } }), elapsedMs: 1 }
+    : f.runner(options);
+  let result;
+  for (let i = 0; i < 3; i++) result = await runPipeline({ ...f, runner });
+  assert.equal(result.failure, 'AUTHENTICATION');
+  const run = await readJSON(join(f.cwd, '.codex-runtime/pipeline/latest-run.json'));
+  const syncFailure = run.steps.findLast(step => step.step === 'SYNC' && step.status === 'failed');
+  assert.equal(syncFailure.failureCode, 'AUTHENTICATION');
+  assert.equal(syncFailure.diagnostics.wranglerStderrTail, safeTail);
+  const state = await readJSON(join(f.cwd, '.codex-runtime/pipeline/state.json'));
+  assert.equal(state.fatal.failureSource, 'D1_SYNC');
+
+  const morningAt = new Date('2026-10-18T21:00:00Z');
+  assert.equal((await prepareMorning({ cwd: f.cwd, now: morningAt, sleepLogReader: async () => '' })).status, 'prepared');
+  const morning = await readFile(join(f.cwd, '.codex-runtime/pipeline/morning/2026-10-19.md'), 'utf8');
+  assert.match(morning, /npx wrangler login が必要です/);
+  const notifications = await notificationAction('claim', { cwd: f.cwd, now: morningAt });
+  const fatal = notifications.delivery.find(message => message.kind === 'fatal');
+  assert.match(fatal.body, /npx wrangler login が必要です/);
+});
 test('評価を再試行した場合、失敗した呼び出しと成功した呼び出しの使用量を両方残す', async t => {
   const f = await setup(t, 1); let calls = 0;
   const result = await runPipeline({ ...f, evaluator: async options => {

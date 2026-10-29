@@ -21,6 +21,28 @@ function responseDiagnostics(stdout) {
     arrayCandidateCount: starts.length, parsedArrayCount, emptyArrayCount, failedItemCount, nonSuccessItemCount };
 }
 
+export function classifyWranglerFailure(error) {
+  const evidence = `${String(error?.stderr ?? '')}\n${String(error?.message ?? '')}`;
+  if (error?.killed) return 'TIMEOUT';
+  if (/10000|401|403|authentication|not logged in|oauth.{0,30}(?:expired|invalid)|CLOUDFLARE_API_TOKEN|wrangler\s+login/i.test(evidence))
+    return 'AUTHENTICATION';
+  if (/ENOTFOUND|getaddrinfo|DNS/i.test(evidence)) return 'DNS';
+  if (/EPERM|EACCES/i.test(evidence)) return 'PERMISSION';
+  if (error instanceof SyntaxError) return 'INVALID_RESPONSE';
+  return 'REMOTE_COMMAND';
+}
+
+export function safeWranglerStderrTail(stderr, { maxBytes = 4096 } = {}) {
+  const sanitized = String(stderr ?? '')
+    .replace(/(["']?(?:CLOUDFLARE[_-]?API[_-]?TOKEN|CF[_-]?API[_-]?TOKEN|API[_-]?TOKEN|ACCESS[_-]?TOKEN|REFRESH[_-]?TOKEN|CLIENT[_-]?SECRET|SECRET(?:[_-]?ACCESS[_-]?KEY)?|PASSWORD|TOKEN)["']?\s*(?:=|:)\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      '$1[REDACTED]')
+    .replace(/((?:--api-token|--access-token|--auth-token)(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]')
+    .replace(/((?:authorization\s*:\s*)?bearer\s+)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]');
+  const bytes = Buffer.from(sanitized);
+  if (bytes.length <= maxBytes) return sanitized;
+  return `[stderr末尾${maxBytes}バイト。前方を省略]\n${bytes.subarray(-maxBytes).toString('utf8')}`;
+}
+
 export function parseWranglerResponse(stdout) {
   // Wranglerのremote --fileは--json指定でもアップロード進捗を先に出す。
   // 最後までJSONとして解釈でき、全コマンドが成功した配列だけを採用する。
@@ -48,13 +70,12 @@ export async function executeD1(sql, { local = false, cwd = process.cwd() } = {}
         const results = parseWranglerResponse(stdout);
         return results.flatMap(result => result.results ?? []);
       } catch (error) {
-        const evidence = String(error.stderr ?? '') + String(error.message ?? '');
-        const code = error.killed ? 'TIMEOUT' : /10000|401|403|authentication/i.test(evidence) ? 'AUTHENTICATION'
-          : /ENOTFOUND|getaddrinfo|DNS/i.test(evidence) ? 'DNS' : /EPERM|EACCES/i.test(evidence) ? 'PERMISSION'
-            : error instanceof SyntaxError ? 'INVALID_RESPONSE' : 'REMOTE_COMMAND';
+        const code = classifyWranglerFailure(error);
+        const stderrTail = safeWranglerStderrTail(error.stderr);
+        const diagnostics = { ...(error.diagnostics ?? {}), ...(stderrTail ? { wranglerStderrTail: stderrTail } : {}) };
         if (attempt === 1 || code === 'AUTHENTICATION' && process.env.ARTICLE_PIPELINE_LEASE) {
-          if (error instanceof SyntaxError) console.error(JSON.stringify({ code: `D1_COMMAND_FAILED:${code}`, diagnostics: error.diagnostics }));
-          throw new Error(`D1_COMMAND_FAILED:${code}`);
+          console.error(JSON.stringify({ code: `D1_COMMAND_FAILED:${code}`, diagnostics }));
+          throw Object.assign(new Error(`D1_COMMAND_FAILED:${code}`), { code: `D1_COMMAND_FAILED:${code}`, diagnostics });
         }
         console.error('D1処理を5秒後に同じ方法で1回再試行します。');
         await new Promise(done => setTimeout(done, 5000));

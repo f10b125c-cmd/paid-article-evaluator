@@ -298,9 +298,11 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
   const fatal = (await readJSON(join(runtime, 'state.json'), {}))?.fatal;
   const capacityStopLine = fatal?.code === 'STAGING_CAPACITY' && fatal.count >= 2
     ? `\n\n処理停止：STAGING_CAPACITY が${fatal.count}起動連続しています。P3用stagingの容量を確認してください。` : '';
+  const wranglerLoginLine = fatal?.code === 'AUTHENTICATION' && fatal.failureSource === 'D1_SYNC'
+    ? '\n\nD1同期：Cloudflare Wranglerの認証エラーです。npx wrangler login が必要です。ログイン後、次の毎時起動で再同期します。' : '';
   const usageSummary = formatUsageLimitSummary(await usageLimitSummary({ runsDir: join(runtime, 'runs'), now }));
   const body = `記事評価 ${day} 朝の報告\n対象バッチ：${date}${batch ? '' : '（未取得）'}\n\n${formatMorningStatus(status)}\n`
-    + `${healthLine}${capacityStopLine}\n`
+    + `${healthLine}${capacityStopLine}${wranglerLoginLine}\n`
     + `${usageSummary}\n`
     + `保存済み完成評価（キュー全体）：${complete.length}件／D1内容照合済み：${complete.length - unverified.length}件／未照合：${unverified.length}件\n`
     + '上限到達による終了は中断点です。未評価・未同期は毎時の起動で継続します。';
@@ -883,8 +885,12 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         const repeatedFailure = exitCode ?? run.collectionFailure ?? run.pullFailure
           ?? run.articles.find(article => article.failure)?.failure.code ?? null;
         const transition = fatalTransition(state.fatal, repeatedFailure, clock());
+        const d1AuthenticationFailure = repeatedFailure === 'AUTHENTICATION'
+          && (run.syncBatches ?? []).some(batch => batch.failure === 'AUTHENTICATION');
+        if (repeatedFailure === 'AUTHENTICATION' && transition.streak)
+          transition.streak.failureSource = d1AuthenticationFailure ? 'D1_SYNC' : 'OTHER';
         if (transition.notify) await enqueueNotification({ cwd, now: clock(), id: `fatal-${transition.streak.key}`, kind: 'fatal',
-          body: `${repeatedFailure === 'STAGING_CAPACITY' ? '処理停止：staging容量エラー' : '記事評価の処理エラー記録'}：${repeatedFailure}が${transition.streak.count}起動連続で発生しました。\n初回：${transition.streak.firstAt}\n最終：${clock().toISOString()}\nこの起動の同期成功：${run.articles.filter(article => article.status === 'synced').length}件。\n次の毎時起動で再試行します。記録されたエラーと設定を確認してください。` });
+          body: `${repeatedFailure === 'STAGING_CAPACITY' ? '処理停止：staging容量エラー' : '記事評価の処理エラー記録'}：${repeatedFailure}が${transition.streak.count}起動連続で発生しました。\n初回：${transition.streak.firstAt}\n最終：${clock().toISOString()}\nこの起動の同期成功：${run.articles.filter(article => article.status === 'synced').length}件。\n${d1AuthenticationFailure ? 'Cloudflare Wranglerの認証エラーです。npx wrangler login が必要です。\nログイン後、次の毎時起動で再同期してください。' : '次の毎時起動で再試行します。記録されたエラーと設定を確認してください。'}` });
         state.fatal = transition.streak; await saveState();
         await cleanOwnedStages(cwd, [runId]);
       }
