@@ -37,6 +37,21 @@ test('手動stageの既定先はP3 stagingから分離される', async t => {
   assert.deepEqual(await readdir(join(cwd, '.codex-runtime', 'staging')).catch(() => []), []);
 });
 
+test('年齢確認の許可URLはP3の一致したURLだけに適用し、手動stageへ伝えない', async t => {
+  const cwd = await fixture(t), target = 'https://tips.jp/u/test/a/age-gated';
+  const policyPath = join(cwd, '.codex-runtime/pipeline/age-confirmation-allowlist.json');
+  await mkdir(dirname(policyPath), { recursive: true });
+  await writeFile(policyPath, JSON.stringify({ urls: [target] }), { mode: 0o600 });
+  const seen = [];
+  const spy = async options => { seen.push(options.allowAgeConfirmation); return reader(options); };
+  await stagePublicCandidate({ site: 'tips', url: target, cwd,
+    root: stagingRootFor({ cwd, pipeline: true }), reader: spy });
+  await stagePublicCandidate({ site: 'tips', url: target + '-other', cwd,
+    root: stagingRootFor({ cwd, pipeline: true }), reader: spy });
+  await stagePublicCandidate({ site: 'tips', url: target, cwd, reader: spy });
+  assert.deepEqual(seen, [true, false, false]);
+});
+
 test('3媒体の本文JSONと分割PNGを保存し、移送用の一時ファイルを残さない', async t => {
   const root = await fixture(t);
   for (const [site, host] of [['brain', 'brain-market.com'], ['note', 'note.com'], ['tips', 'tips.jp']]) {

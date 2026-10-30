@@ -105,7 +105,18 @@ try {
         .some(element => visible(element) && /18歳以上/.test(element.innerText || element.value || ''));
       return confirmation ? 'age_confirmation' : false;
     }, bodySelector, { timeout: 180_000 });
-    if (await bodyState.jsonValue() === 'age_confirmation') throw new Error('BODY_OR_BOUNDARY_UNCONFIRMED');
+    if (await bodyState.jsonValue() === 'age_confirmation') {
+      if (process.env.ARTICLE_READER_AGE_CONFIRM_URL !== fixedUrl) throw new Error('BODY_OR_BOUNDARY_UNCONFIRMED');
+      const confirmationSelector = 'button,a,[role="button"],input[type="button"],input[type="submit"]';
+      const index = await page.locator(confirmationSelector).evaluateAll(elements => elements.findIndex(element => {
+        const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && style.visibility === 'visible' && style.display !== 'none'
+          && /18歳以上/.test(element.innerText || element.value || '');
+      }));
+      if (index < 0) throw new Error('BODY_OR_BOUNDARY_UNCONFIRMED');
+      await page.locator(confirmationSelector).nth(index).click({ timeout: 5_000 });
+      await page.locator(bodySelector).first().waitFor({ state: 'visible', timeout: 180_000 });
+    }
   } else await page.locator(bodySelector).first().waitFor({ state: 'visible', timeout: 180_000 });
   stage = 'boundary_wait';
   if (site === 'note') {

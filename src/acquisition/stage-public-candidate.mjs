@@ -16,13 +16,14 @@ export function stagingRootFor({ pipeline = false, cwd = process.cwd() } = {}) {
   return resolve(cwd, '.codex-runtime', pipeline ? 'staging' : 'manual-staging');
 }
 
-async function readPublic({ site, url, temporaryDirectory, signal }) {
+async function readPublic({ site, url, temporaryDirectory, signal, allowAgeConfirmation = false }) {
   let result;
   try {
     result = await runCommand({ executable: process.execPath, args: [readerScript, site, url, '--capture-all-images',
       ...(process.env.ARTICLE_CAPTURE_PUBLIC_SCOPE === '1' ? ['--capture-visible-scope'] : [])],
       cwd: process.cwd(), timeoutMs: 240_000, maxBytes: 20 * 1024 * 1024, signal, terminationGraceMs: 9_000,
-      env: { ...process.env, TMPDIR: temporaryDirectory },
+      env: { ...process.env, TMPDIR: temporaryDirectory,
+        ARTICLE_READER_AGE_CONFIRM_URL: allowAgeConfirmation ? url : '' },
     });
   } catch { throw fail('READER_PROCESS_FAILED'); }
   if (result.timedOut) {
@@ -69,6 +70,13 @@ export async function stagePublicCandidate({ site, url: inputUrl, root, reader =
 
   const articleId = createHash('sha256').update(`${site}\n${url.href}`).digest('hex');
   root = resolve(root ?? stagingRootFor({ cwd }));
+  let ageConfirmationAllowed = false;
+  if (root === stagingRootFor({ pipeline: true, cwd })) {
+    try {
+      const policy = JSON.parse(await readFile(join(cwd, '.codex-runtime/pipeline/age-confirmation-allowlist.json'), 'utf8'));
+      ageConfirmationAllowed = Array.isArray(policy.urls) && policy.urls.includes(url.href);
+    } catch { /* missing or invalid runtime allowlist means no age confirmation */ }
+  }
   await mkdir(root, { recursive: true, mode: 0o700 });
   const destination = join(root, articleId);
   const lock = join(root, `.${articleId}.lock`);
@@ -85,7 +93,7 @@ export async function stagePublicCandidate({ site, url: inputUrl, root, reader =
     await mkdir(temporaryDirectory, { mode: 0o700 });
     let staged;
     try {
-      const article = await reader({ site, url: url.href, temporaryDirectory, signal });
+      const article = await reader({ site, url: url.href, temporaryDirectory, signal, allowAgeConfirmation: ageConfirmationAllowed });
       if (article.status !== 'extracted') throw Object.assign(fail(article.code ?? 'PUBLIC_READ_FAILED'), { stage: article.stage });
       if (article.site !== site || article.url !== url.href || !Array.isArray(article.blocks)
         || !article.blocks.every(text => typeof text === 'string')
