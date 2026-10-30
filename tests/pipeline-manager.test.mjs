@@ -665,6 +665,20 @@ test('STAGEのTIMEOUTは読取段階を記録して同じ起動で再読取し�
  const entry=(await readJSON(join(f.cwd,'.app-data/discovery/evaluation-queue.json'))).items[0];
  assert.equal(entry.processingBlocker.readerStage,'boundary_wait');
 });
+test('READER_TIMEOUTは同じ起動内で再試行せず、記事を保留して次へ進む',async t=>{
+ const f=await setup(t,2),attemptsByUrl=new Map();
+ const result=await runPipeline({...f,runner:async options=>options.args[0].endsWith('/stage-public-candidate.mjs')
+  ?(attemptsByUrl.set(options.args[2],(attemptsByUrl.get(options.args[2])??0)+1),
+    options.args[2]===f.items[0].url
+     ?{code:1,stdout:'',stderr:JSON.stringify({code:'READER_TIMEOUT',stage:'scope_validation'}),elapsedMs:1}
+     :f.runner(options))
+  :f.runner(options)});
+ assert.equal(attemptsByUrl.get(f.items[0].url),1);
+ assert.equal(attemptsByUrl.get(f.items[1].url),1);
+ assert.equal(result.articles[0].failure.code,'READER_TIMEOUT');
+ assert.equal(result.articles[0].failure.readerStage,'scope_validation');
+ assert.equal(result.articles[1].status,'synced','the next article should still be processed and synced');
+});
 test('同じ記事が5起動続けて同じ理由で失敗したら評価待ちのまま後回しを停止する',async t=>{
  const f=await setup(t,1);let instant=new Date(now),attempts=0;
  const runner=async options=>options.args[0].endsWith('/stage-public-candidate.mjs')

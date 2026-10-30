@@ -744,7 +744,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
               return result;
             }
             catch (error) { article.stageAttempts.push({ attempt, code: safeFailure(error), ...(error.readerStage ? { readerStage: error.readerStage } : {}) }); throw error; }
-          }, { check, stopCodes: new Set(['TIMEOUT', 'PUBLIC_RENDER_LIMIT']) });
+          }, { check, stopCodes: new Set(['TIMEOUT', 'READER_TIMEOUT', 'PUBLIC_RENDER_LIMIT']) });
           article.steps.stageMs = clock() - stageStart;
           await recordStep('EVALUATION_PREPARE', async () => { state.active.phase = 'evaluate'; await saveState(); },
             { site: item.site, url: item.url });
