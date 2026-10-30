@@ -322,7 +322,22 @@ export async function refreshMorningUsageReport({ cwd, now = new Date() }) {
   const start = body.indexOf(startMarker), end = body.indexOf(endMarker, start);
   if (start < 0 || end < 0) return { status: 'not_refreshable' };
   const summary = formatUsageLimitSummary(await usageLimitSummary({ runsDir: join(cwd, '.codex-runtime/pipeline/runs'), now }));
-  const refreshedBody = `${body.slice(0, start)}${summary}\n${body.slice(end)}`;
+  const dispatch = await readJSON(join(cwd, '.codex-runtime/pipeline/notification-dispatch', `${day}.json`));
+  const failures = Array.isArray(dispatch?.attempts) ? dispatch.attempts.filter(attempt => attempt?.status === 'failed') : [];
+  if (!failures.length && dispatch?.status === 'failed') failures.push({
+    startedAt: dispatch.failedAt, failureReason: dispatch.failureReason ?? dispatch.failure,
+  });
+  const deliveryLine = failures.length
+    ? `通知配信状況：未配信。${failures.map(attempt => {
+      const time = Date.parse(attempt.startedAt ?? attempt.failedAt);
+      const at = Number.isFinite(time) ? new Date(time).toLocaleTimeString('ja-JP', {
+        timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false,
+      }) : '時刻不明';
+      return `${at} ${attempt.failureReason ?? '配信処理に失敗'}`;
+    }).join('／')}。次の配信機会に再試行します。`
+    : '';
+  const prefix = body.slice(0, start).split('\n').filter(line => !line.startsWith('通知配信状況：')).join('\n');
+  const refreshedBody = `${prefix}${deliveryLine ? `${prefix.endsWith('\n') ? '' : '\n'}${deliveryLine}\n\n` : ''}${summary}\n${body.slice(end)}`;
   const result = await refreshPendingMorningNotification({ cwd, id: `morning-${day}`, body: refreshedBody.trimEnd() });
   if (!result.updated) return { status: 'already_prepared', notificationStatus: result.notification?.status ?? 'missing' };
   await writeFile(reportPath, refreshedBody, { mode: 0o600 });

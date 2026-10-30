@@ -40,8 +40,8 @@ stage/evaluate/syncは最大2試行。技術的失敗は理由コードを記録
 - 6時の管理起動では、中断記録の確認直後かつ時間のかかる復旧・収集より前に朝の集計を1日1回保存する。6:10通知処理にも未作成時の生成確認を置き、配信前に最新の使用量を反映する。
 - 同じ処理エラーが3起動連続した場合（記事単位の失敗・取得・D1など）、通知を1件作る。`STAGING_CAPACITY` は2起動連続で通知し、朝の報告にも「処理停止」として表示する。続いて同じエラーが出ても同じ連続期間では増やさない。
 - 通知CLIは管理処理と独立して、3時間の実行記録欠落と6:30以降の朝集計欠落も監視する。開始前は監視しない。記録欠落から原因までは断定しない。
-- 通知ラベル `jp.article-evaluator.notifications` は毎日06:10に通知キューをスクリプトで確認し、pending/claimedがある場合だけ `codex exec resume <通知スレッドID>` で既存のLuna報告チャットに1ターン実行させる。空ならモデルを起動しない。実行完了後、最終回答に通知本文と一致する配信確認コメントがあることを検証してから `sent` にする。未確認の場合は未配信のまま残す。朝報告は06:00のpipeline起動で作られ、Lunaは `enabledFrom` 後の最初の実行ログからメタデータだけを読んで実測も報告する。
-- 通知用のモデル起動は通常1日1回。通知チャットは取得・評価・同期を実行しない。
+- 通知ラベル `jp.article-evaluator.notifications` は毎日06:10に、`jp.article-evaluator.notification-retries` は07:10・08:10・09:10に通知キューを確認する。pending/claimedがある場合だけ `codex exec resume <通知スレッドID>` で既存のLuna報告チャットに1ターン実行させ、空ならモデルを起動しない。resume失敗はpendingへ戻し、時刻・理由・stderrを日別dispatch記録に残す。失敗理由はpendingの朝報告本文にも追記し、次回の配信機会に再試行する。実行完了後、最終回答に通知本文と一致する配信確認コメントがあることを検証してから `sent` にする。朝報告は06:00のpipeline起動で作られ、Lunaは `enabledFrom` 後の最初の実行ログからメタデータだけを読んで実測も報告する。
+- 通知用のモデル起動は通常1日1回で、朝報告が未配信なら当日最大3回再試行する。通知チャットは取得・評価・同期を実行しない。
 - 通知キューは `notifications.sqlite`。`claim` は配信予約であり送信済みではない。前回のチャットの実際の最終回答に本文と配信記録があることを確認した後、`sent` を記録する。履歴不足・配信不明は自動再送しない。
 
 ## 記録の場所
@@ -68,8 +68,8 @@ Nodeの例：`/Users/apple/Projects/記事評価アプリ/.codex-runtime/pipelin
 - `node scripts/pipeline-notifications.mjs peek`：送信待ち確認。配信証拠なしに `sent` を実行しない。
 - `npm run stage:public -- brain|note|tips <記事URL>`：P3キューやstagingを変更せず、`.codex-runtime/manual-staging/` に手動確認用の読取結果を保存する。
 - `node scripts/install-pipeline-launchd.mjs --dry-run`：設定生成と構文確認。起動予約は登録しない。
-- `node scripts/install-pipeline-notifications-launchd.mjs --dry-run`：06:10の通知確認LaunchAgentを生成・検査する。起動予約は登録しない。
+- `node scripts/install-pipeline-notifications-launchd.mjs --dry-run`：06:10通知と07:10・08:10・09:10再試行のLaunchAgentを生成・検査する。起動予約は登録しない。
 - 同じ定義の再インストールは開始日時を維持する。登録済みと異なる定義は旧登録をbootoutしてから新しいplistをbootstrapし、launchctlの登録状態を再確認する。稼働中ワーカーがいる場合は、その終了を確認してから登録を更新する。
-- 起動予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.pipeline`。通知予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.notifications`。動作中の記事処理は実行中の管理プロセスの終了まで続く。
+- 起動予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.pipeline`。通知予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.notifications` と `launchctl bootout gui/$(id -u)/jp.article-evaluator.notification-retries`。動作中の記事処理は実行中の管理プロセスの終了まで続く。
 
 有効なリースや生存プロセスのロックを削除しない。認証情報・OAuth・D1のSecretは自動変更しない。権限や認証を直す必要がある場合は、記録された工程と理由を確認してから対応する。

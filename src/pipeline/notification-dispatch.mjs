@@ -19,6 +19,15 @@ const stderrReceipt = stderr => {
   if (bytes.length <= limit) return { stderr: value, stderrTruncated: false };
   return { stderr: `[末尾16KBのみ保存]\n${bytes.subarray(-limit).toString('utf8')}`, stderrTruncated: true };
 };
+const failureReasonFor = (result, failure) => {
+  const stderr = String(result?.stderr ?? '');
+  if (/already has an active writer|active writer/i.test(stderr))
+    return '通知用スレッドが別の書き込み中（active writer conflict）';
+  if (result?.timedOut) return 'Lunaのresumeがタイムアウトしました';
+  if (result?.aborted) return 'Lunaのresumeが中断されました';
+  if (Number.isInteger(result?.code) && result.code !== 0) return `Lunaのresumeが終了コード${result.code}で失敗しました`;
+  return `通知配信に失敗しました（${failure}）`;
+};
 const markerFor = row => `<!-- pipeline-notification id=${row.id} claim=${row.claimId} sha256=${row.bodySha} -->`;
 const completedAssistantText = stdout => {
   const texts = [];
@@ -70,6 +79,7 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
     throw error;
   }
   let tempDir, runnerResult, resumeStarted = false, claimed = [], confirmedIds = new Set(), retriedNotificationCount = 0;
+  let startedAt, attempts = [];
   try {
     const schedule = await readJSON(join(runtime, 'schedule.json'));
     if (Number.isFinite(Date.parse(schedule?.enabledFrom)) && now.getTime() >= Date.parse(schedule.enabledFrom))
@@ -89,10 +99,16 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
       if (Number.isFinite(started) && now.getTime() - started < 10 * 60_000)
         return { status: 'already_running', day };
     }
+    attempts = Array.isArray(previous?.attempts) ? previous.attempts
+      : previous?.status === 'failed' ? [{ startedAt: previous.startedAt ?? previous.failedAt,
+        failedAt: previous.failedAt, status: 'failed', failure: previous.failure,
+        failureReason: previous.failureReason ?? failureReasonFor(previous.runner, previous.failure),
+        ...(previous.runner ? { runner: previous.runner } : {}) }] : [];
     await mkdir(join(runtime, 'notification-dispatch'), { recursive: true, mode: 0o700 });
-    const startedAt = now.toISOString();
+    startedAt = now.toISOString();
+    attempts = [...attempts, { startedAt, status: 'running' }];
     await atomicJSON(receiptPath, { day, status: 'running', startedAt, threadId: config.notificationThreadId,
-      pendingCountBefore, claimedCountBefore });
+      pendingCountBefore, claimedCountBefore, attempts });
 
     tempDir = await mkdtemp(join(tmpdir(), 'pipeline-notification-resume-'));
     const outputPath = join(tempDir, 'last-message.txt');
@@ -126,11 +142,16 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
       throw pipelineError('NOTIFICATION_FINAL_ANSWER_MISSING');
     const remaining = await notificationAction('peek', { cwd, now: new Date() });
     const status = confirmed.length ? (remaining.pendingCount || remaining.claimed.length ? 'partially_delivered' : 'delivered') : 'unconfirmed';
-    const receipt = { day, status, startedAt, completedAt: new Date().toISOString(), threadId: config.notificationThreadId,
+    const completedAt = new Date().toISOString();
+    attempts[attempts.length - 1] = { startedAt, completedAt,
+      status: status === 'delivered' ? 'sent' : status,
+      ...(runnerFailed ? { failureReason: failureReasonFor(runnerResult, 'NOTIFICATION_RESUME_FAILED'),
+        runner: runnerDiagnostics(runnerResult, { includeStderr: true }) } : {}) };
+    const receipt = { day, status, startedAt, completedAt, threadId: config.notificationThreadId,
       pendingCountBefore, claimedCountBefore, confirmedDeliveredCount: confirmed.length,
       pendingCount: remaining.pendingCount, claimedCount: remaining.claimed.length,
       ...(runnerFailed ? { runner: runnerDiagnostics(runnerResult, { includeStderr: true }) } : {}),
-      retriedNotificationCount };
+      retriedNotificationCount, attempts };
     await atomicJSON(receiptPath, receipt);
     return { status, day, confirmedDeliveredCount: confirmed.length,
       pendingCount: remaining.pendingCount, claimedCount: remaining.claimed.length };
@@ -143,11 +164,18 @@ export async function dispatchPendingNotifications({ cwd = process.cwd(), config
     let queueState;
     try { queueState = await notificationAction('peek', { cwd, now: new Date() }); } catch { /* keep the primary failure */ }
     await mkdir(join(runtime, 'notification-dispatch'), { recursive: true, mode: 0o700 });
-    await atomicJSON(receiptPath, { day, status: 'failed', failedAt: new Date().toISOString(),
-      threadId: config.notificationThreadId, failure,
+    const failureReason = failureReasonFor(resumeStarted ? runnerResult : null, failure);
+    const failedAt = new Date().toISOString();
+    if (resumeStarted && attempts.length) attempts[attempts.length - 1] = {
+      startedAt, failedAt, status: 'failed', failure, failureReason,
       ...(runnerResult ? { runner: runnerDiagnostics(runnerResult, { includeStderr: true }) } : {}),
-      retriedNotificationCount,
+    };
+    await atomicJSON(receiptPath, { day, status: 'failed', failedAt,
+      threadId: config.notificationThreadId, failure, failureReason,
+      ...(runnerResult ? { runner: runnerDiagnostics(runnerResult, { includeStderr: true }) } : {}),
+      retriedNotificationCount, attempts,
       ...(queueState ? { pendingCount: queueState.pendingCount, claimedCount: queueState.claimed.length } : {}) });
+    try { await refreshMorningUsageReport({ cwd, now }); } catch { /* Keep the dispatch failure and queue receipt authoritative. */ }
     throw pipelineError(failure);
   } finally {
     try { if (tempDir) await rm(tempDir, { recursive: true, force: true }); }

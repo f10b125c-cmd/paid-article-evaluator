@@ -2,6 +2,7 @@ import { join } from 'node:path';
 const escape = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 export const launchdLabel = 'jp.article-evaluator.pipeline';
 export const notificationLaunchdLabel = 'jp.article-evaluator.notifications';
+export const notificationRetryLaunchdLabel = 'jp.article-evaluator.notification-retries';
 export function nextHourlyStart(now = new Date()) {
   return new Date((Math.floor(now.getTime() / 3_600_000) + 1) * 3_600_000).toISOString();
 }
@@ -38,6 +39,25 @@ export function buildNotificationLaunchAgent({ cwd, node, path }) {
 <key>ThrottleInterval</key><integer>60</integer>
 <key>StandardOutPath</key>${string(join(cwd, '.codex-runtime/pipeline/notification-launchd.stdout.log'))}
 <key>StandardErrorPath</key>${string(join(cwd, '.codex-runtime/pipeline/notification-launchd.stderr.log'))}
+</dict></plist>\n`;
+}
+
+export function buildNotificationRetryLaunchAgent({ cwd, node, path }) {
+  if (!cwd?.startsWith('/') || !node?.startsWith('/') || !path) throw new Error('INVALID_LAUNCHD_PATH');
+  const string = text => `<string>${escape(text)}</string>`;
+  const retryTimes = [7, 8, 9].map(hour => `<dict><key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>10</integer></dict>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key>${string(notificationRetryLaunchdLabel)}
+<key>ProgramArguments</key><array>${string(node)}${string(join(cwd, 'scripts/dispatch-pipeline-notifications.mjs'))}</array>
+<key>WorkingDirectory</key>${string(cwd)}
+<key>EnvironmentVariables</key><dict><key>PATH</key>${string(path)}</dict>
+<key>StartCalendarInterval</key><array>${retryTimes}</array>
+<key>RunAtLoad</key><false/><key>KeepAlive</key><false/>
+<key>ThrottleInterval</key><integer>60</integer>
+<key>StandardOutPath</key>${string(join(cwd, '.codex-runtime/pipeline/notification-retry-launchd.stdout.log'))}
+<key>StandardErrorPath</key>${string(join(cwd, '.codex-runtime/pipeline/notification-retry-launchd.stderr.log'))}
 </dict></plist>\n`;
 }
 
