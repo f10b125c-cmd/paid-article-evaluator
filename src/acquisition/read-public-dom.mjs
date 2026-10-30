@@ -14,6 +14,14 @@ export function readPublicDom({ site, boundary }) {
     return fail('SITE_TEMPORARILY_UNAVAILABLE');
   const allVisible = (root, selector) => [...root.querySelectorAll(selector)].filter(visible);
   const only = elements => elements.length === 1 ? elements[0] : null;
+  // 選択禁止を解除したり、コピー禁止ハンドラを変更したりしない。
+  const selectionBlocked = element => {
+    for (let current = element; current; current = current.parentElement) {
+      const style = getComputedStyle(current);
+      if (style.userSelect === 'none' || style.webkitUserSelect === 'none') return true;
+    }
+    return false;
+  };
   let root, stop, priceZone, priceSelector, boundarySelector, bodySelector;
   if (site === 'brain') {
     boundarySelector = '[class*="_purchase_info_header_"]';
@@ -40,6 +48,7 @@ export function readPublicDom({ site, boundary }) {
   } else if (site === 'tips') {
     bodySelector = 'article .editer-content';
     root = only(allVisible(document, bodySelector));
+    if (root && selectionBlocked(root)) return fail('COPY_GUARD_SUSPECTED');
     boundarySelector = 'section.purchase h2';
     const label = root && only(allVisible(root, boundarySelector));
     if (!label || label.innerText.trim() !== boundary) return fail('BODY_OR_BOUNDARY_UNCONFIRMED');
@@ -48,19 +57,12 @@ export function readPublicDom({ site, boundary }) {
     priceSelector = '.purchased-btn .badge';
   } else return fail('UNSUPPORTED_SITE');
 
+  // 購入見出しの親パネルが非表示でも、本文のコピー禁止は先に分類する。
+  if (root && visible(root) && selectionBlocked(root)) return fail('COPY_GUARD_SUSPECTED');
   if (!root || !stop || !visible(root) || !visible(stop)
     || (site !== 'tips' && !stop.innerText.trim().startsWith(boundary))) {
     return fail('BODY_OR_BOUNDARY_UNCONFIRMED');
   }
-  // 選択禁止を解除したり、コピー禁止ハンドラを変更したりしない。
-  const selectionBlocked = element => {
-    for (let current = element; current; current = current.parentElement) {
-      const style = getComputedStyle(current);
-      if (style.userSelect === 'none' || style.webkitUserSelect === 'none') return true;
-    }
-    return false;
-  };
-  if (selectionBlocked(root)) return fail('COPY_GUARD_SUSPECTED');
 
   // 購入境界までの兄弟だけを集める。普通の段落にある同じ言葉では切らない。
   const units = [];
@@ -72,7 +74,14 @@ export function readPublicDom({ site, boundary }) {
         if (child.contains(stop)) { before(child); break; }
         units.push(child);
       } else if (child.nodeType === Node.TEXT_NODE && child.nodeValue.trim()) {
-        unusualText = true; // 未検証の裸のテキスト構造は全文へ拡大しない。
+        if (site === 'note') {
+          const range = document.createRange();
+          range.selectNode(child);
+          const rendered = [...range.getClientRects()].some(rect => rect.width > 0 && rect.height > 0);
+          if (rendered && visible(child.parentElement) && !selectionBlocked(child.parentElement))
+            units.push({ noteText: child.nodeValue });
+          else unusualText = true;
+        } else unusualText = true; // Brain/Tips の未知の裸テキスト構造は拡大しない。
       }
     }
   };
@@ -106,6 +115,10 @@ export function readPublicDom({ site, boundary }) {
   const omittedReasons = {};
   let omittedUnits = 0;
   for (const unit of units) {
+    if (unit.noteText !== undefined) {
+      blocks.push(unit.noteText.trim());
+      continue;
+    }
     if (overlays.includes(unit) || !visible(unit)) continue;
     // innerTextに含まれうるopacity:0や部分的なクリップを含む単位は採用しない。
     let problem = displayProblem(unit);
@@ -159,7 +172,10 @@ export function readPublicDom({ site, boundary }) {
     const text = unit.innerText.trim();
     if (text) blocks.push(text);
     for (const img of unit.querySelectorAll('img')) {
-      if (!displayProblem(img)) images.push({
+      const rect = img.getBoundingClientRect();
+      const emptyBrainPlaceholder = site === 'brain' && img.complete && img.naturalWidth === 0
+        && rect.width <= 2 && rect.height <= 2;
+      if (!emptyBrainPlaceholder && !displayProblem(img)) images.push({
         loaded: img.complete && img.naturalWidth > 0,
         elementIndex: [...document.images].indexOf(img),
         // altは画像本文の読取り結果として代用しない。URLもこの試験で保存しない。

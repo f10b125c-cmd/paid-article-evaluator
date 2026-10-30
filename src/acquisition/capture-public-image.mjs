@@ -76,8 +76,34 @@ export async function capturePublicImage(page, { site, boundary, ordinal, extrac
               && overlay.right > x && overlay.top < bottom && overlay.bottom > y) return null;
           }
           // 固定購入バー等が重なったストリップは、撮影前に拒否する。
+          const imageRect = img.getBoundingClientRect();
+          const imageLeft = Math.ceil(imageRect.left), imageRight = Math.floor(imageRect.right);
+          const imageTop = Math.ceil(imageRect.top), imageBottom = Math.floor(imageRect.bottom);
+          const style = getComputedStyle(img);
+          const radius = value => {
+            const parts = value.split(/\s+/);
+            const length = (token, size) => token.endsWith('%') ? size * Number.parseFloat(token) / 100 : Number.parseFloat(token);
+            return [length(parts[0], imageRect.width), length(parts[1] ?? parts[0], imageRect.height)];
+          };
+          const radii = [radius(style.borderTopLeftRadius), radius(style.borderTopRightRadius),
+            radius(style.borderBottomRightRadius), radius(style.borderBottomLeftRadius)];
+          const insideCorner = (px, py, left, top, [rx, ry]) => {
+            const cx = left ? imageLeft + rx : imageRight - rx;
+            const cy = top ? imageTop + ry : imageBottom - ry;
+            if (rx <= 0 || ry <= 0 || (left ? px >= cx : px <= cx) || (top ? py >= cy : py <= cy)) return true;
+            const dx = (px - cx) / rx, dy = (py - cy) / ry;
+            return dx * dx + dy * dy <= 1;
+          };
           for (let dy = 1; dy < area.height; dy += 12) for (const fraction of [0.02, 0.25, 0.5, 0.75, 0.98]) {
-            const element = document.elementFromPoint(x + width * fraction, y + dy);
+            const px = x + width * fraction, py = y + dy;
+            // border-radius の透明な角は画像画素ではない。円形アバターの角で
+            // elementFromPoint が背面を返すことを、遮蔽として誤検出しない。
+            const painted = insideCorner(px, py, true, true, radii[0])
+              && insideCorner(px, py, false, true, radii[1])
+              && insideCorner(px, py, false, false, radii[2])
+              && insideCorner(px, py, true, false, radii[3]);
+            if (!painted) continue;
+            const element = document.elementFromPoint(px, py);
             // Tips places a visible YouTube play icon over its public poster.
             // Keep the normal rendered screenshot, while allowing only that
             // known sibling overlay inside the same YouTube thumbnail.

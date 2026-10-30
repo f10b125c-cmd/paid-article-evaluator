@@ -95,6 +95,17 @@ try {
     }, bodySelector, { timeout: 30_000 });
     const initial = await page.evaluate(readPublicDom, { site, boundary: boundaryText });
     if (initial.code === 'SITE_TEMPORARILY_UNAVAILABLE') throw new Error(initial.code);
+  } else if (site === 'tips') {
+    const bodyState = await page.waitForFunction(selector => {
+      const visible = element => element && element.getBoundingClientRect().width > 0
+        && element.getBoundingClientRect().height > 0 && getComputedStyle(element).visibility === 'visible'
+        && getComputedStyle(element).display !== 'none';
+      if (visible(document.querySelector(selector))) return 'body';
+      const confirmation = [...document.querySelectorAll('button,a,[role="button"],input[type="button"],input[type="submit"]')]
+        .some(element => visible(element) && /18歳以上/.test(element.innerText || element.value || ''));
+      return confirmation ? 'age_confirmation' : false;
+    }, bodySelector, { timeout: 180_000 });
+    if (await bodyState.jsonValue() === 'age_confirmation') throw new Error('BODY_OR_BOUNDARY_UNCONFIRMED');
   } else await page.locator(bodySelector).first().waitFor({ state: 'visible', timeout: 180_000 });
   stage = 'boundary_wait';
   if (site === 'note') {

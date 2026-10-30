@@ -74,6 +74,11 @@ test('note: 新しいページ構造でも公開本文と購入境界の表示�
   assert.equal(validateExtraction(raw).priceYen, 550);
   assert.equal(JSON.stringify(raw).includes('有料本文を読まない'), false);
 });
+test('note: 本文直下にある表示済みのテキストノードも公開本文へ含める', async () => {
+  const raw = await read('note', modernNote('画面に表示された本文直下の説明<p>最後の無料段落</p>'));
+  assert.deepEqual(raw.blocks, ['画面に表示された本文直下の説明', '最後の無料段落']);
+  assert.equal(validateExtraction(raw).status, 'acquired');
+});
 test('note: 新しいページ構造で桁区切り価格を途中で切らない', async () => {
   const raw = await read('note', modernNote('<p>公開説明</p>', '1,980'));
   assert.deepEqual(raw.priceLabels, ['¥ 1,980']);
@@ -105,6 +110,16 @@ test('公開画像だけを一時撮影し、境界後と非表示画像は候�
     assert.equal(capture.visuallyRead, false);
     assert.equal((await readFile(capture.path)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   } finally { await rm(dirname(capture.path), { recursive: true, force: true }); }
+});
+test('Tips: 円形の公開プロフィール画像で透明な角を遮蔽と誤判定しない', async () => {
+  const image = '<img class="face-icon" width="70" height="70" style="border-radius:50%" '
+    + 'src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">';
+  const extraction = await read('tips', tips(`<p>${image}</p>`));
+  assert.equal(extraction.imageCount, 1);
+  const capture = await capturePublicImage(page, { site: 'tips', boundary: 'この続きを見るには記事の購入が必要です',
+    ordinal: 0, extraction });
+  try { assert.equal(capture.temporary, true); }
+  finally { await rm(dirname(capture.path), { recursive: true, force: true }); }
 });
 test('長い公開画像はスクロールして分割撮影し、固定バーを隠さず全範囲を撮る', async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="1500"><rect width="300" height="1500" fill="green"/></svg>';
@@ -168,6 +183,13 @@ test('Brain: 本文の過去価格・月額・レビュー・関連記事を現�
   assert.deepEqual(raw.blocks, ['以前100円、月額500円']);
   assert.equal(validateExtraction(raw).priceYen, 1980);
 });
+test('Brain: 完了済みの2px空画像枠は画像候補にせず、通常画像は保持する', async () => {
+  const pixel = '<img width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">';
+  const empty = '<img width="2" height="2" src="data:image/png;base64,">';
+  const raw = await read('brain', brain(`<div class="_line_fixture"><p>${pixel}${empty}</p></div>`));
+  assert.equal(raw.imageCount, 1);
+  assert.equal(raw.unloadedImageCount, 0);
+});
 test('Brain: 未検証の本文構造に変わると停止する', async () => {
   const raw = await read('brain', brain('<div class="changed"><p>説明</p></div>'));
   assert.equal(raw.code, 'BODY_STRUCTURE_CHANGED');
@@ -182,6 +204,12 @@ test('選択禁止の本文は解除せず停止する', async () => {
     'class="editer-content" style="user-select:none"'));
   assert.equal(raw.code, 'COPY_GUARD_SUSPECTED');
   assert.equal(raw.blocks, undefined);
+});
+test('Tips: コピー禁止を境界パネルの表示状態より先に分類する', async () => {
+  const html = tips('<p>説明</p>').replace('class="editer-content"', 'class="editer-content" style="user-select:none"')
+    .replace('<section class="purchase"', '<section class="purchase" style="display:none"');
+  const raw = await read('tips', html);
+  assert.equal(raw.code, 'COPY_GUARD_SUSPECTED');
 });
 test('opacity:0の文字を含む段落は読取範囲から除外する', async () => {
   const raw = await read('note', note('<p>読める説明</p><p>説明<span style="opacity:0">隠された文字</span></p>'));
