@@ -59,6 +59,29 @@ test('全PNGパートを渡し、入力メタ情報を維持した20軸JSONと�
  const input=JSON.parse(await readFile(result.inputPath));assert.equal(input.source.unreadImageCount,0);assert.equal(Object.values(input.axes).flatMap(g=>Object.keys(g)).length,20);assert.equal(input.purchasedContentRead,false);assert.equal(result.publicComplete,true);
  assert.equal((await readdir(join(f.cwd,'.codex-runtime/incoming'))).length,1);
 });
+test('P3の評価入力は既知知識・優先度つき学習課題を渡し、F4とPO2を個別比較させる',async t=>{
+ const f=await setup(t);let comparison;
+ const runner=async options=>{
+  const json=JSON.parse(options.input.split('<article_data>\n')[1].split('\n</article_data>')[0]);
+  comparison=json.projectComparisonSettings;
+  assert.equal(comparison.knownKnowledgeDeclared,true);
+  assert.ok(comparison.knownKnowledge.includes('家計管理の基礎（家計の把握・節約・固定費の見直し）'));
+  assert.equal(comparison.learningGaps.filter(gap=>gap.priority==='highest').length,8);
+  assert.ok(comparison.learningGaps.some(gap=>gap.priority==='next'&&gap.item.includes('家計・投資')));
+  assert.match(options.input,/F1はpriority=highest/);
+  assert.match(options.input,/F4とPO2は各登録項目/);
+  return modelRunner(value=>{
+   value.axes.F.F4.reason='根拠：記事の説明にはXのプロフィール例が含まれている。\n採点理由：登録済みの学習課題「スピの X アカウント：プロフィール」と照合すると、最優先項目に一部対応する。\n不足・留保：既知知識の家計管理や新NISAと直接比較する内容ではない。';
+   value.paidOfferChecks.PO2=false;
+   return value;
+  })(options);
+ };
+ const result=await evaluateStaged({...f,runner});
+ const evaluated=JSON.parse(await readFile(result.inputPath));
+ assert.equal(evaluated.axes.F.F4.score,2);
+ assert.equal(evaluated.paidOfferChecks.PO2,false);
+ assert.ok(comparison.knownKnowledge.length>0);
+});
 test('モデルが記事ID・URL・観測範囲を変えても、保存前に取得済みの正規値へ戻し差分項目だけ記録する',async t=>{
  for(const [mutate,field] of [[x=>({...x,article:{...x.article,url:'https://note.com/other/n/article'}}),'article'],[x=>({...x,source:{...x.source,priceJPY:1}}),'source']]){
   const f=await setup(t),result=await evaluateStaged({...f,runner:modelRunner(mutate)});

@@ -80,6 +80,20 @@ test('完成版への更新は旧版ハッシュ・同一URL・日時・未完�
   await assert.rejects(completeCodexReport({ ...args, expectedSha256: completed.sha256, input: fixture({ summary: '別の採点変更。' }) }), /REPORT_ALREADY_COMPLETE/);
 });
 
+test('明示した再評価だけは完成済み報告を更新し、旧版をrevisionへ保存する', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'report-reevaluate-complete-'));
+  const saved = await saveCodexReport({ input: fixture(), settings, baseDir });
+  const oldText = await readFile(saved.reportPath, 'utf8'), expectedSha256 = sha256(oldText);
+  const revisedInput = fixture({ summary: '登録済みの学習課題と既知知識を比較する再評価の結果。' });
+  await assert.rejects(completeCodexReport({ input: revisedInput, settings, expectedSha256, baseDir }), /REPORT_ALREADY_COMPLETE/);
+  const revised = await completeCodexReport({ input: revisedInput, settings, expectedSha256, baseDir, allowComplete: true });
+  assert.equal(revised.status, 'completed');
+  assert.equal(revised.report.summary, revisedInput.summary);
+  assert.equal(await readFile(join(revised.revisionPath, 'report.json'), 'utf8'), oldText);
+  assert.equal(JSON.parse(await readFile(join(revised.revisionPath, 'revision.json'), 'utf8')).status, 'completed');
+  assert.equal((await listReports(baseDir))[0].summary, revisedInput.summary);
+});
+
 test('完成版更新でも本人の追記を上書きせず、入力は再試行用に保持できる', async () => {
   const baseDir = await mkdtemp(join(tmpdir(), 'report-revision-edited-'));
   const saved = await saveCodexReport({ input: partialFixture(), settings, baseDir });

@@ -23,19 +23,38 @@ test('スマホのホームは評価一覧を先に表示し、新着を畳ん�
     const listing = { batchDate: date, scheduledAt: `${date}T14:00:00Z`, observedAt: `${date}T14:04:00Z`,
       new: { note: records.map(r => ({ site: 'note', title: r.article.title, url: r.article.url, genre: 'SNS' })) },
       stale: {}, sources: [], queue: { current: Object.fromEntries(records.map((r, i) => [r.article.url, { status: i === 1 ? 'pending' : 'evaluated', synced: i === 0 }])) } };
+    let projectSettings = { version: 7, preferredArticlePriceJPY: 2000, maxArticlePriceJPY: 3000, comparisonSettingsComplete: true,
+      knownKnowledgeDeclared: true, knownKnowledge: ['家計管理'], learningGapsDeclared: true,
+      learningGaps: [{ priority: 'highest', item: 'スピXのプロフィール' }] };
     await page.route('**/api/**', route => {
       const url = new URL(route.request().url());
       let value;
       if (url.pathname === '/api/reports') value = { items: records, currentProjectSettingsVersion: 1 };
+      else if (url.pathname === '/api/project-settings' && route.request().method() === 'POST') {
+        const body = JSON.parse(route.request().postData());
+        projectSettings = { ...projectSettings, ...body, version: projectSettings.version + 1,
+          comparisonSettingsComplete: body.knownKnowledgeDeclared && body.learningGapsDeclared };
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(projectSettings) });
+      }
+      else if (url.pathname === '/api/project-settings') value = projectSettings;
       else if (url.pathname === '/api/favorites') value = { favorites: [] };
       else value = url.searchParams.get('date') === date ? listing : { observedAt: null, new: {} };
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.locator('#reports .card').first().waitFor();
+    await page.waitForFunction(() => document.querySelector('#project-settings-summary')?.textContent.includes('設定 v7'));
     assert.equal(await page.locator('#reports .card').count(), 3);
     assert.match(await page.locator('#count').innerText(), /評価 3件 \/ 全3件/);
     assert.equal(await page.locator('#fresh-section').getAttribute('open'), null);
+    assert.equal(await page.locator('#known-knowledge').inputValue(), '家計管理');
+    assert.equal(await page.locator('#learning-gaps-highest').inputValue(), 'スピXのプロフィール');
+    await page.locator('#project-settings-section > summary').click();
+    await page.locator('#known-knowledge').fill('家計管理の基礎\n新NISA');
+    await page.locator('#project-settings-form button[type="submit"]').click();
+    await page.waitForFunction(() => document.querySelector('#project-settings-summary')?.textContent.includes('設定 v8'));
+    assert.deepEqual(projectSettings.knownKnowledge, ['家計管理の基礎', '新NISA']);
+    assert.equal(projectSettings.learningGaps[0].priority, 'highest');
     assert.equal(await page.locator('#fresh .card').count(), 0);
     assert.equal(await page.locator('#batch-date').count(), 0);
     assert.equal(await page.locator('#history-section').evaluate(node => node.tagName), 'SECTION');

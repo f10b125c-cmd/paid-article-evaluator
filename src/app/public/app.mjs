@@ -30,6 +30,49 @@ const siteNames = { brain: 'Brain', note: 'note', tips: 'Tips' };
 const short = value => { const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim()); return chars.length > 60 ? `${chars.slice(0, 60).join('')}…` : chars.join(''); };
 const pendingSummary = '公開無料部分はまだ未評価です。内容の概要と点数は評価後に表示します。';
 const ineligibleReasons = { free: '無料記事', subscription: '月額商品', bundle: 'セット商品', owned: '購入済み', not_article: '単発記事ではありません', deleted: '記事削除（HTTP 404）', copy_guard_suspected: 'コピー防止の疑い（COPY_GUARD_SUSPECTED）' };
+const gapPriorityFields = [['highest', '#learning-gaps-highest'], ['next', '#learning-gaps-next'], ['future', '#learning-gaps-future']];
+const linesOf = value => value.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+function syncProjectSettingsFormState() {
+  $('#known-knowledge').disabled = !$('#known-knowledge-declared').checked;
+  for (const [, selector] of gapPriorityFields) $(selector).disabled = !$('#learning-gaps-declared').checked;
+}
+function renderProjectSettings(settings) {
+  $('#known-knowledge-declared').checked = settings.knownKnowledgeDeclared;
+  $('#known-knowledge').value = settings.knownKnowledge.join('\n');
+  $('#learning-gaps-declared').checked = settings.learningGapsDeclared;
+  for (const [priority, selector] of gapPriorityFields) {
+    $(selector).value = settings.learningGaps.filter(gap => gap.priority === priority).map(gap => gap.item).join('\n');
+  }
+  $('#project-settings-summary').textContent = `設定 v${settings.version}・${settings.comparisonSettingsComplete ? '比較条件は登録済み' : '比較条件の登録が必要'}`;
+  $('#project-settings-status').textContent = '';
+  syncProjectSettingsFormState();
+}
+$('#known-knowledge-declared').addEventListener('change', syncProjectSettingsFormState);
+$('#learning-gaps-declared').addEventListener('change', syncProjectSettingsFormState);
+$('#project-settings-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const status = $('#project-settings-status'), button = $('#project-settings-form button[type="submit"]');
+  button.disabled = true; status.textContent = '保存中…';
+  const payload = {
+    knownKnowledgeDeclared: $('#known-knowledge-declared').checked,
+    knownKnowledge: $('#known-knowledge-declared').checked ? linesOf($('#known-knowledge').value) : [],
+    learningGapsDeclared: $('#learning-gaps-declared').checked,
+    learningGaps: $('#learning-gaps-declared').checked
+      ? gapPriorityFields.flatMap(([priority, selector]) => linesOf($(selector).value).map(item => ({ priority, item }))) : [],
+  };
+  try {
+    const response = await fetch('/api/project-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const saved = await response.json();
+    if (!response.ok) throw new Error(saved.error ?? 'SAVE_FAILED');
+    renderProjectSettings(saved); currentSettingsVersion = saved.version;
+    status.textContent = '保存しました。過去の評価は自動で変更されません。';
+  } catch { status.textContent = '保存できませんでした。入力内容を確認して再試行してください。'; }
+  finally { button.disabled = false; }
+});
+fetch('/api/project-settings').then(async response => {
+  if (!response.ok) throw new Error('SETTINGS_READ_FAILED');
+  renderProjectSettings(await response.json());
+}).catch(() => { $('#project-settings-summary').textContent = '設定を読み込めませんでした'; });
 function genreOf(title) {
   const value = String(title ?? '');
   if (/スピ|占い|引き寄せ|運勢/u.test(value)) return 'スピ';

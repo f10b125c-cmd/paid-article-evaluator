@@ -239,7 +239,7 @@ export async function repairCodexReport({ id, expectedSha256, baseDir = resolve(
 
 // 部分評価を、同じID・URLの確認済み完成版へ移す専用経路。
 // 旧版ハッシュで競合を検出し、三ファイルの旧版を退避してからJSONを最後に確定する。
-export async function completeCodexReport({ input, settings, expectedSha256, baseDir = resolve('.app-data') }) {
+export async function completeCodexReport({ input, settings, expectedSha256, baseDir = resolve('.app-data'), allowComplete = false }) {
   if (!/^[a-f0-9]{64}$/.test(expectedSha256 ?? '')) throw new Error('EXPECTED_SHA256_REQUIRED');
   const report = validateAndBuildReport(input, settings, await loadPurchasedArticles(baseDir));
   if (!evaluationCompletion(report).complete) throw new Error('REVISION_MUST_COMPLETE_PUBLIC_READING');
@@ -259,7 +259,7 @@ export async function completeCodexReport({ input, settings, expectedSha256, bas
     const old = JSON.parse(oldJSON);
     if (old.id !== report.id || old.article?.site !== report.article.site || old.article?.url !== report.article.url)
       throw new Error('REPORT_REVISION_ARTICLE_MISMATCH');
-    if (evaluationCompletion(old).complete) throw new Error('REPORT_ALREADY_COMPLETE');
+    if (evaluationCompletion(old).complete && !allowComplete) throw new Error('REPORT_ALREADY_COMPLETE');
     if (Date.parse(report.evaluatedAt) < Date.parse(old.evaluatedAt)) throw new Error('REPORT_REVISION_TIME_REGRESSION');
     const index = await readIndex(join(baseDir, 'url-index', `${urlKey(report.article.url)}.json`));
     if (index.id !== report.id) throw new Error('DUPLICATE_URL');

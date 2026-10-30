@@ -34,6 +34,7 @@
     "night:control": "node scripts/night-control.mjs",
     "reading:progress": "node scripts/reading-progress.mjs",
     "evaluate:staged": "node scripts/evaluate-staged.mjs",
+    "reevaluate:quality70-budget3000": "node scripts/reevaluate-quality70-budget3000.mjs",
     "pipeline:run": "node scripts/pipeline-run.mjs",
     "pipeline:notifications": "node scripts/pipeline-notifications.mjs",
     "pipeline:dispatch-notifications": "node scripts/dispatch-pipeline-notifications.mjs",

@@ -6,6 +6,7 @@ import { validateAndBuildReport } from '../reports/codex-report.mjs';
 import { listReports, loadReportStates } from '../reports/report-store.mjs';
 import { evaluationCompletion } from '../reports/completion.mjs';
 import { runCommand } from './command.mjs';
+import { projectComparisonPromptData } from '../project/project-settings.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 export const pipelineError = (code, extra = {}) => Object.assign(new Error(code), { code, ...extra });
@@ -76,11 +77,12 @@ function restoreIdentity(input, expected) {
   }
   return mismatches;
 }
-export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, runner = runCommand, timeoutMs }) {
+export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, runner = runCommand, timeoutMs,
+  stagingRoot, forceReevaluation = false }) {
   cwd = await realpath(cwd);
   config ??= await loadPipelineConfig(cwd);
   const path = await realpath(resolve(cwd, stagedPath));
-  const root = await realpath(join(cwd, '.codex-runtime/staging'));
+  const root = await realpath(stagingRoot ?? join(cwd, '.codex-runtime/staging'));
   const rel = relative(root, path);
   if (rel.startsWith('..') || isAbsolute(rel) || basename(path) !== 'article.json') throw pipelineError('STAGING_OUTSIDE_ROOT');
   const stagedText = await readFile(path, 'utf8'), staged = JSON.parse(stagedText);
@@ -94,7 +96,7 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
   const existing = existingText === null ? null : JSON.parse(existingText);
   if (existing && (existing.id !== found.id || existing.article?.url !== staged.url)) throw pipelineError('REPORT_REVISION_STALE');
   const expectedSha256 = existingText === null ? undefined : digest(existingText);
-  if (existing && evaluationCompletion(existing).complete) {
+  if (existing && evaluationCompletion(existing).complete && !forceReevaluation) {
     const state = (await loadReportStates([existing], join(cwd, '.app-data'))).get(existing.id);
     if (state.revisionInProgress) throw pipelineError('REPORT_REVISION_IN_PROGRESS');
     if (state.artifactsComplete) return { status: 'already_saved', id: existing.id, stagedPath: path };
@@ -130,11 +132,16 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
   const metricsDir = join(cwd, '.codex-runtime/pipeline/evaluations');
   await mkdir(incoming, { recursive: true, mode: 0o700 }); await mkdir(metricsDir, { recursive: true, mode: 0o700 });
   const output = join(incoming, `${identity.id}-${randomUUID()}.json`);
-  const prompt = await readFile(join(cwd, 'config/evaluation-prompt.md'), 'utf8');
+  const [prompt, settings] = await Promise.all([
+    readFile(join(cwd, 'config/evaluation-prompt.md'), 'utf8'),
+    readFile(join(cwd, 'config/project-evaluation.json'), 'utf8').then(JSON.parse),
+  ]);
   if ([...prompt].length > 8000) throw pipelineError('EVALUATION_PROMPT_TOO_LONG');
   const payload = { identity, images: imageInventory, blocks: staged.blocks.map((text, i) => ({ id: `B${i + 1}`, text })),
-    omittedUnits: staged.omittedUnits, omittedReasons: staged.omittedReasons };
-  const input = `${prompt}\n\n<article_data>\n${JSON.stringify(payload)}\n</article_data>\n`;
+    omittedUnits: staged.omittedUnits, omittedReasons: staged.omittedReasons,
+    projectComparisonSettings: projectComparisonPromptData(settings) };
+  const comparisonInstruction = `\n\n登録済みの比較設定は以下のprojectComparisonSettingsです。knownKnowledgeDeclared=falseは未回答、trueかつ空配列は本人回答の「既知知識なし」です。learningGapsDeclaredも同様に扱います。F1はpriority=highestを現在の最優先課題として、next/futureと区別してください。F4とPO2は各登録項目と無料部分・有料部分の提供予定を照合し、理由に照合した項目名を示してください。既知知識に含まれる内容の繰り返しはF4で新規性を加点せず、学習課題の提供予定が確認できないPO2はtrueにしないでください。\n`;
+  const input = `${prompt}${comparisonInstruction}\n<article_data>\n${JSON.stringify(payload)}\n</article_data>\n`;
   const args = ['exec', '--ephemeral', '--ignore-user-config', '-s', 'read-only', '-m', config.model,
     '-c', 'web_search="disabled"',
     '--disable', 'apps', '--disable', 'plugins', '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'memories',
@@ -164,7 +171,6 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
     metrics.identityMismatches = restoreIdentity(evaluated, identity);
     await writeFile(output, JSON.stringify(evaluated, null, 2) + '\n', { mode: 0o600 });
     await writeFile(join(metricsDir, `${identity.id}.json`), JSON.stringify(metrics, null, 2) + '\n', { mode: 0o600 });
-    const settings = JSON.parse(await readFile(join(cwd, 'config/project-evaluation.json'), 'utf8'));
     try { validateAndBuildReport(evaluated, settings); }
     catch (error) {
       // Keep one rejected evaluation per article for diagnosis; never print its content to logs.
@@ -178,7 +184,8 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
   } catch (error) { if (metrics) error.metrics = metrics; throw error; }
   finally { await rm(output, { force: true }); }
 }
-export async function saveEvaluated({ evaluation, cwd = process.cwd(), runner = runCommand, timeoutMs = 60_000 }) {
+export async function saveEvaluated({ evaluation, cwd = process.cwd(), runner = runCommand, timeoutMs = 60_000,
+  reevaluateComplete = false }) {
   cwd = await realpath(cwd);
   if (evaluation.status === 'already_saved') {
     await rm(dirname(evaluation.stagedPath), { recursive: true, force: true });
@@ -186,7 +193,8 @@ export async function saveEvaluated({ evaluation, cwd = process.cwd(), runner = 
   }
   const result = await runner({ executable: process.execPath, cwd,
     args: [join(cwd, 'scripts/save-codex-report.mjs'), evaluation.inputPath,
-      ...(evaluation.expectedSha256 ? [evaluation.repairOnly ? '--repair' : '--complete', `--expected-sha256=${evaluation.expectedSha256}`] : [])], timeoutMs });
+      ...(evaluation.expectedSha256 ? [evaluation.repairOnly ? '--repair' : reevaluateComplete ? '--reevaluate-complete' : '--complete',
+        `--expected-sha256=${evaluation.expectedSha256}`] : [])], timeoutMs });
   let saved; try { saved = JSON.parse((result.stdout.trim() || result.stderr.trim()).split('\n').at(-1)); }
   catch { throw pipelineError('SAVE_INVALID_RESPONSE'); }
   if (result.code !== 0) throw pipelineError(saved.code ?? 'SAVE_FAILED');

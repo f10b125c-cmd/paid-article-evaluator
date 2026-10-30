@@ -12,11 +12,13 @@ try {
   if (inputText.length > 200_000) throw new Error('INPUT_TOO_LARGE');
   const complete = process.argv.includes('--complete');
   const repair = process.argv.includes('--repair');
-  if (complete && repair) throw new Error('CONFLICTING_SAVE_MODES');
+  const reevaluateComplete = process.argv.includes('--reevaluate-complete');
+  if ([complete, repair, reevaluateComplete].filter(Boolean).length > 1) throw new Error('CONFLICTING_SAVE_MODES');
   const expectedSha256 = process.argv.find(arg => arg.startsWith('--expected-sha256='))?.slice('--expected-sha256='.length);
+  if (reevaluateComplete && !expectedSha256) throw new Error('EXPECTED_SHA256_REQUIRED');
   const args = { input: JSON.parse(inputText), settings: JSON.parse(settingsText) };
   const result = repair ? await repairCodexReport({ id: args.input.id, expectedSha256 })
-    : complete ? await completeCodexReport({ ...args, expectedSha256 })
+    : complete || reevaluateComplete ? await completeCodexReport({ ...args, expectedSha256, allowComplete: reevaluateComplete })
     : await saveCodexReport(args);
   await unlink(inputPath);
   console.log(JSON.stringify({ status: result.status, id: result.report.id, recommendation: result.report.decision.recommendation,

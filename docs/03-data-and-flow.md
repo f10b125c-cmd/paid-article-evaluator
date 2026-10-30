@@ -51,12 +51,16 @@ AI解析には無料本文、公開された販売説明、必要なプロジェ
 | stage / experience | 現在の工程、経験レベル |
 | tools / constraints | 利用環境、実行可能条件、満たせない条件 |
 | knownKnowledge / knownKnowledgeDeclared | 既知知識、登録済みであること。空欄と「なし」を区別 |
-| learningGaps | 未習得と本人が回答した領域。既知知識や未確認の専門知識と区別する |
+| learningGaps / learningGapsDeclared | 未習得と本人が回答した領域。各項目を1行ずつ保持し、最優先・次点・将来の優先度を持つ。空欄と「現在の課題なし」を区別する |
 | ownedMaterials | 保有教材の任意リスト。本文は登録しない |
 | useBy / availableTime | 利用時期、確保できる時間。平日の1日あたり時間、週末の追加枠と単位の確認状態、本人の原回答を保持 |
 | preferredArticlePriceJPY | 単発記事の通常予算。nullなら絶対上限を通常予算としても使う |
 | maxArticlePriceJPY | 単発記事の絶対上限。nullは未設定。両方入力済みなら通常予算以上であることを検証 |
 | createdAt / updatedAt | 作成・更新日時 |
+
+既知知識と学習課題はアプリの「比較条件（既知知識・学習課題）」から編集し、`config/project-evaluation.json` に保存する。`knownKnowledgeDeclared=false` は未回答、`true` かつ空の `knownKnowledge` は本人回答の「既知知識なし」を表す。学習課題も `learningGapsDeclared` で同様に区別する。`comparisonSettingsComplete` は両方の宣言が済み、通常予算と上限が有効な整数であるときtrueになる。設定の保存はversionを上げるが、既存評価は自動で再評価しない。
+
+評価時は既知知識と優先度つき学習課題を項目ごとにモデルへ渡す。F1では最優先の課題を現在の課題として扱い、F4とPO2では記事・有料提供予定と登録項目を照合する。
 
 ### Article
 

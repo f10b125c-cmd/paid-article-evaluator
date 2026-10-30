@@ -1,6 +1,31 @@
 {
-  "version": 6,
+  "version": 7,
   "preferredArticlePriceJPY": 2000,
   "maxArticlePriceJPY": 3000,
-  "comparisonSettingsComplete": false
+  "comparisonSettingsComplete": true,
+  "knownKnowledgeDeclared": true,
+  "knownKnowledge": [
+    "家計管理の基礎（家計の把握・節約・固定費の見直し）",
+    "新NISA の仕組みと活用",
+    "日本の高配当株への投資の基礎",
+    "楽天・ASP のアフィリエイトの仕組み（登録・リンクの作成・報酬）",
+    "Instagram の運用（リール・ストーリーズ）",
+    "ブログ記事の書き方・SEO"
+  ],
+  "learningGapsDeclared": true,
+  "learningGaps": [
+    { "priority": "highest", "item": "スピの X アカウント：プロフィール（名前・自己紹介・ヘッダー）の作り方" },
+    { "priority": "highest", "item": "スピの X アカウント：発信の軸（誰に何を届けるか）の決め方" },
+    { "priority": "highest", "item": "スピの X アカウント：投稿文の型（共感・体験・問いかけなど）" },
+    { "priority": "highest", "item": "スピの X アカウント：投稿の頻度と時間帯" },
+    { "priority": "highest", "item": "スピの X アカウント：固定ポストの作り方" },
+    { "priority": "highest", "item": "スピの X アカウント：X の記事機能での長文の構成と書き方" },
+    { "priority": "highest", "item": "スピの X アカウント：スピ特有の NG 表現（断定・医療効果の表現を避ける）" },
+    { "priority": "highest", "item": "スピの X アカウント：フォロワーをアフィリエイトにつなげる導線" },
+    { "priority": "next", "item": "家計・投資ジャンルでの X 運用（投稿の作り方・プロフィール・フォロワーの増やし方）" },
+    { "priority": "future", "item": "有料記事（note・Brain）の作り方・売り方" },
+    { "priority": "future", "item": "TikTok のショート動画（転職アフィリエイト）の基礎" },
+    { "priority": "future", "item": "AIハックの基礎" },
+    { "priority": "future", "item": "墓じまいの基礎" }
+  ]
 }

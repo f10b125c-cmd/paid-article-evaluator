@@ -10,8 +10,10 @@ import { displayEvaluationMarkdown } from './public/display-score.mjs';
 import { canonicalFavoriteUrl } from '../discovery/model.mjs';
 import { readBatch, listBatches, validBatchDate, readJSON } from '../operations/batches.mjs';
 import { syncRecordPayload } from '../cloudflare/sync-sql.mjs';
+import { readProjectSettings, updateComparisonSettings, writeProjectSettings } from '../project/project-settings.mjs';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), 'public'), defaultDataDir = resolve('.app-data');
+const defaultSettingsPath = resolve('config/project-evaluation.json');
 const port = Number(process.env.PORT ?? 4173), host = '127.0.0.1';
 const json = (response, status, value) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(value)); };
 const security = { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
@@ -27,10 +29,25 @@ async function readJsonBody(request, maxBytes = 4096) {
   return JSON.parse(body);
 }
 
-export async function handleRequest(request, response, dataDir = defaultDataDir) {
+export async function handleRequest(request, response, dataDir = defaultDataDir, settingsPath = defaultSettingsPath) {
     Object.entries(security).forEach(([key, value]) => response.setHeader(key, value));
     const url = new URL(request.url, 'http://localhost');
     try {
+      if (url.pathname === '/api/project-settings') {
+        if (request.method === 'GET') return json(response, 200, await readProjectSettings(settingsPath));
+        if (request.method !== 'POST') return json(response, 405, { error: 'METHOD_NOT_ALLOWED' });
+        const expectedOrigin = `http://${request.headers?.host || 'localhost'}`;
+        if (request.headers?.origin !== expectedOrigin) return json(response, 403, { error: 'CROSS_ORIGIN_REQUEST' });
+        if (!request.headers?.['content-type']?.toLowerCase().startsWith('application/json'))
+          return json(response, 415, { error: 'JSON_REQUIRED' });
+        let payload;
+        try { payload = await readJsonBody(request, 16_000); }
+        catch { return json(response, 400, { error: 'INVALID_JSON' }); }
+        try {
+          const next = updateComparisonSettings(await readProjectSettings(settingsPath), payload);
+          return json(response, 200, await writeProjectSettings(settingsPath, next));
+        } catch { return json(response, 400, { error: 'INVALID_PROJECT_SETTINGS' }); }
+      }
       if (url.pathname === '/api/favorites') {
         const favoritesPath = join(dataDir, 'favorites.json');
         const readFavorites = async () => {
@@ -142,7 +159,7 @@ export async function handleRequest(request, response, dataDir = defaultDataDir)
       response.writeHead(200, { 'Content-Type': types[extname(file)], 'Cache-Control': 'no-store' }); response.end(await readFile(file));
     } catch { json(response, 500, { error: 'SERVER_ERROR' }); }
 }
-export function makeServer(dataDir = defaultDataDir) {
-  return createServer((request, response) => handleRequest(request, response, dataDir));
+export function makeServer(dataDir = defaultDataDir, settingsPath = defaultSettingsPath) {
+  return createServer((request, response) => handleRequest(request, response, dataDir, settingsPath));
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) makeServer().listen(port, host, () => console.log(`http://${host}:${port}`));

@@ -1,5 +1,6 @@
 import { axisWeights, requiredAxisMinimums, requiredTrustAxisMinimums, thresholds, scoreAxes, scoreBand } from '../evaluation/policy.mjs';
 import { matchPurchasedArticle } from '../purchases/owned-articles.mjs';
+import { normalizeProjectSettings } from '../project/project-settings.mjs';
 
 export const reportFormatVersion = 'codex-report-4';
 export const legacyReportFormatVersion = 'codex-report-3';
@@ -110,6 +111,8 @@ function decide({ input, scores, settings, purchaseMatch }) {
 }
 
 export function validateAndBuildReport(value, settings, purchasedArticles = []) {
+  try { settings = normalizeProjectSettings(settings); }
+  catch { throw new Error('INVALID_SETTINGS'); }
   const legacy = value?.formatVersion === legacyReportFormatVersion;
   const root = ['formatVersion', 'id', 'article', 'evaluatedAt', 'source', 'axes', 'paidOfferChecks', 'summary',
     'reportMarkdown', 'writingReferenceMarkdown', 'evaluationOrigin', 'purchasedContentRead', ...(legacy ? [] : ['warnings'])];
@@ -145,10 +148,6 @@ export function validateAndBuildReport(value, settings, purchasedArticles = []) 
     || /(?:^|\n)\s*(?:\*\*)?(?:判定|結論)\s*[:：]/u.test(value.reportMarkdown)
     || !hasSections(value.reportMarkdown, requiredReportSections)
     || !hasSections(value.writingReferenceMarkdown, requiredNoteSections)) throw new Error('INVALID_CONTENT');
-  if (!exact(settings, ['version', 'preferredArticlePriceJPY', 'maxArticlePriceJPY', 'comparisonSettingsComplete'])
-    || !Number.isInteger(settings.version) || settings.version < 1 || !Number.isInteger(settings.preferredArticlePriceJPY)
-    || !Number.isInteger(settings.maxArticlePriceJPY) || settings.preferredArticlePriceJPY > settings.maxArticlePriceJPY
-    || typeof settings.comparisonSettingsComplete !== 'boolean') throw new Error('INVALID_SETTINGS');
   const scored = Object.fromEntries([...expectedGroups].map(group => [group, scoreAxes(group, value.axes[group])]));
   const url = new URL(value.article.url);
   return canonical({ ...value, article: { ...value.article, url: `${url.origin}${url.pathname}` },
