@@ -52,7 +52,23 @@ async function readSourceOnce(context, source) {
     const response = await page.goto(source.url, {
       waitUntil: 'commit', timeout: navigationTimeoutMs,
     });
-    if (!response || response.status() !== 200) throw new Error(`HTTP_${response?.status() ?? 'UNKNOWN'}`);
+    const responseStatus = response?.status();
+    // Brainの一覧はHTTP 202を返してからJavaScriptで一覧DOMへ進むことがある。
+    // 202自体を成功とは扱わず、期待する一覧見出し・リンク・取得目標を下で確認する。
+    const brainAcceptedResponse = source.site === 'brain' && responseStatus === 202;
+    if (!response || (responseStatus !== 200 && !brainAcceptedResponse))
+      throw new Error(`HTTP_${responseStatus ?? 'UNKNOWN'}`);
+    if (brainAcceptedResponse) {
+      const expectedHeading = source.kind === 'new' ? '新着記事' : '人気の記事';
+      try {
+        await page.waitForFunction(expected => [...document.querySelectorAll('h1,h2')]
+          .some(node => (node.innerText || '').trim() === expected), expectedHeading,
+        { timeout: listingReadyTimeoutMs });
+      } catch {
+        // JS challengeや確認画面から一覧へ進まない場合は、記事を読めたことにしない。
+        throw new Error('BRAIN_LISTING_NOT_READY_AFTER_HTTP_202');
+      }
+    }
     // Tipsのカードリンクは空のオーバーレイで、DOMにはあってもvisible判定にならない。
     await page.locator(selector(source.site)).first().waitFor({ state: 'attached', timeout: listingReadyTimeoutMs });
     const initialLimit = source.site === 'note' && source.kind === 'new' ? Math.max(50, source.requestedCount ?? 50)
@@ -99,6 +115,9 @@ async function readSourceOnce(context, source) {
         if (!total || Number(total) > items.length) throw new Error(`BRAIN_TARGET_SHORTFALL_${items.length}_OF_${target}`);
       }
     }
+    if (source.site === 'tips' && source.kind === 'new'
+      && items.some(item => !Number.isSafeInteger(item.priceJPY) || item.priceJPY <= 0))
+      throw new Error('TIPS_PAID_RESULT_PRICE_UNCONFIRMED');
     if (!items.length) throw new Error('NO_VALID_ARTICLE_LINKS');
     return { ...source, status: 'ok', observedAt, finalUrl: page.url(), items };
   } catch (error) {
@@ -110,25 +129,22 @@ async function verifyListing(page, source) {
   await page.waitForTimeout(350);
   const title = await page.title();
   const headings = await page.locator('h1,h2').allInnerTexts();
-  const bodyStart = (await page.locator('body').innerText()).slice(0, 650);
+  const bodyText = await page.locator('body').innerText();
   if (source.site === 'brain' && !headings.includes(source.kind === 'new' ? '新着記事' : '人気の記事'))
     throw new Error('BRAIN_SORT_NOT_CONFIRMED');
   if (source.site === 'note' && (!title.includes(source.query) || !title.includes(source.kind === 'new' ? '新着' : '人気')
     || !title.includes('有料記事'))) throw new Error('NOTE_FILTER_NOT_CONFIRMED');
-  if (source.site === 'tips' && !(source.kind === 'new' ? bodyStart.includes('新着順') && bodyStart.includes('有料')
-    : bodyStart.includes('ランキング'))) throw new Error('TIPS_FILTER_NOT_CONFIRMED');
   if (source.site === 'tips' && source.kind === 'new') {
-    const paid = page.locator('[role="group"] [role="button"]').filter({ hasText: '有料' });
-    if (await paid.count() !== 1) throw new Error('TIPS_PAID_FILTER_CONTROL_NOT_FOUND');
-    const paidActive = () => paid.evaluate(node => node.classList.contains('active'));
-    if (!await paidActive()) {
-      await paid.click();
-      await page.waitForFunction(() => [...document.querySelectorAll('[role="group"] [role="button"]')]
-        .some(node => (node.textContent || '').trim() === '有料' && node.classList.contains('active')),
-      null, { timeout: 10_000 });
-    }
-    if (!await paidActive()) throw new Error('TIPS_PAID_FILTER_NOT_ACTIVE');
+    const current = new URL(page.url());
+    // ボタンのrole/classには依存せず、適用後のURLと一覧上の条件表示を確認する。
+    if (current.hostname !== 'tips.jp' || current.pathname !== '/search'
+      || current.searchParams.get('type') !== 'paid'
+      || current.searchParams.get('page') !== String(source.page ?? 1)
+      || !bodyText.includes('新着順') || !bodyText.includes('有料'))
+      throw new Error('TIPS_FILTER_NOT_CONFIRMED');
   }
+  if (source.site === 'tips' && source.kind === 'popular' && !bodyText.includes('ランキング'))
+    throw new Error('TIPS_FILTER_NOT_CONFIRMED');
 }
 
 async function readPageItems(page, source, observedAt, limit = 80) {
