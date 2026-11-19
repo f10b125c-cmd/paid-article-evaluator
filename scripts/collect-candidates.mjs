@@ -136,12 +136,21 @@ async function verifyListing(page, source) {
     || !title.includes('有料記事'))) throw new Error('NOTE_FILTER_NOT_CONFIRMED');
   if (source.site === 'tips' && source.kind === 'new') {
     const current = new URL(page.url());
-    // ボタンのrole/classには依存せず、適用後のURLと一覧上の条件表示を確認する。
-    if (current.hostname !== 'tips.jp' || current.pathname !== '/search'
-      || current.searchParams.get('type') !== 'paid'
-      || current.searchParams.get('page') !== String(source.page ?? 1)
-      || !bodyText.includes('新着順') || !bodyText.includes('有料'))
-      throw new Error('TIPS_FILTER_NOT_CONFIRMED');
+    // Tips may canonicalize the first page by omitting page=1 or redirect to www.
+    // Keep paid-filter and new-sort evidence mandatory while accepting those equivalent URLs.
+    const validHost = current.hostname === 'tips.jp' || current.hostname === 'www.tips.jp';
+    const pageValue = current.searchParams.get('page');
+    const validPage = source.page === 1 ? pageValue === null || pageValue === '1'
+      : pageValue === String(source.page ?? 1);
+    const failedChecks = [
+      ...(!validHost ? ['HOST'] : []),
+      ...(current.pathname !== '/search' ? ['PATH'] : []),
+      ...(current.searchParams.get('type') !== 'paid' ? ['PAID_FILTER'] : []),
+      ...(!validPage ? ['PAGE'] : []),
+      ...(!bodyText.includes('新着順') ? ['NEW_SORT_LABEL'] : []),
+      ...(!bodyText.includes('有料') ? ['PAID_LABEL'] : []),
+    ];
+    if (failedChecks.length) throw new Error(`TIPS_FILTER_NOT_CONFIRMED:${failedChecks.join(',')}`);
   }
   if (source.site === 'tips' && source.kind === 'popular' && !bodyText.includes('ランキング'))
     throw new Error('TIPS_FILTER_NOT_CONFIRMED');
