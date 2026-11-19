@@ -16,6 +16,7 @@ import { pipelineHealthStatus } from './health.mjs';
 import { closeInterruptedRuns, countConsecutiveInterruptedArticleRuns, listInterruptedRuns } from './run-history.mjs';
 import { runCommand } from './command.mjs';
 import { formatUsageLimitSummary, usageLimitSummary } from './usage-report.mjs';
+import { mapWithConcurrency } from '../operations/map-with-concurrency.mjs';
 
 const uuid = /^[a-f0-9-]{36}$/;
 const articleHash = (site, url) => createHash('sha256').update(`${site}\n${url}`).digest('hex');
@@ -134,9 +135,10 @@ async function recentTimingHistory(runtimeDir) {
     if (error.code === 'ENOENT') return [];
     throw error;
   });
-  const runs = (await Promise.all(names.filter(name => /^[a-f0-9-]{36}\.json$/.test(name)).map(async name => {
+  const runNames = names.filter(name => /^[a-f0-9-]{36}\.json$/.test(name));
+  const runs = (await mapWithConcurrency(runNames, 8, async name => {
     try { return await readJSON(join(runtimeDir, 'runs', name)); } catch { return null; }
-  }))).filter(Boolean).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).slice(-24);
+  })).filter(Boolean).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).slice(-24);
   const articleDurations = runs.flatMap(run => (run.articles ?? [])
     .filter(article => !article.resumedSync)
     .map(article => {

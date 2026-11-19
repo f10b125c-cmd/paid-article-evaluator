@@ -7,6 +7,7 @@ import { loadPurchasedArticles } from '../purchases/owned-articles.mjs';
 import { evaluationCompletion } from './completion.mjs';
 import { assertPipelineLease } from '../operations/lease-guard.mjs';
 import { acquireFileLock } from '../operations/file-lock.mjs';
+import { mapWithConcurrency } from '../operations/map-with-concurrency.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const safeReportName = name => /^[a-z0-9][a-z0-9_-]{0,79}\.json$/.test(name);
@@ -305,19 +306,19 @@ export async function completeCodexReport({ input, settings, expectedSha256, bas
 }
 
 export async function loadReportStates(reports, baseDir = resolve('.app-data')) {
-  return new Map(await Promise.all(reports.map(async report => {
-    const nonempty = async path => {
-      try { const info = await stat(path); return info.isFile() && info.size > 0; }
-      catch (error) { if (error.code === 'ENOENT') return false; throw error; }
-    };
-    const [note, evaluation, revisionInProgress] = await Promise.all([
-      nonempty(join(baseDir, 'writing-notes', `${report.id}.md`)),
-      nonempty(join(baseDir, 'evaluation-reports', `${report.id}.md`)),
-      stat(join(baseDir, 'report-revision-locks', `${report.id}.lock`)).then(() => true,
-        error => { if (error.code === 'ENOENT') return false; throw error; }),
-    ]);
+  const nonempty = async path => {
+    try { const info = await stat(path); return info.isFile() && info.size > 0; }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  };
+  const states = await mapWithConcurrency(reports, 12, async report => {
+    const note = await nonempty(join(baseDir, 'writing-notes', `${report.id}.md`));
+    const evaluation = await nonempty(join(baseDir, 'evaluation-reports', `${report.id}.md`));
+    let revisionInProgress = false;
+    try { await stat(join(baseDir, 'report-revision-locks', `${report.id}.lock`)); revisionInProgress = true; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
     return [report.id, { report, artifactsComplete: note && evaluation, revisionInProgress }];
-  })));
+  });
+  return new Map(states);
 }
 
 export async function listReports(baseDir = resolve('.app-data')) {
