@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { listReports, loadReportStates } from '../reports/report-store.mjs';
 import { evaluationCompletion } from '../reports/completion.mjs';
 import { atomicJSON, readJSON, readBatch, saveBatch, dueBatchDate } from './batches.mjs';
+import { mapWithConcurrency } from './map-with-concurrency.mjs';
 
 export function executionDelta(before, after) {
   return { completed: Math.max(0, after.completed - before.completed),
@@ -18,7 +19,8 @@ async function metrics(baseDir) {
   const queue = await readJSON(join(baseDir, 'discovery/evaluation-queue.json'), { items: [] });
   let names = [];
   try { names = await readdir(join(baseDir, 'reading-progress')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const progress = await Promise.all(names.filter(n => /^[a-f0-9]{64}\.json$/.test(n)).map(n => readJSON(join(baseDir, 'reading-progress', n))));
+  const progress = await mapWithConcurrency(names.filter(n => /^[a-f0-9]{64}\.json$/.test(n)), 12,
+    n => readJSON(join(baseDir, 'reading-progress', n)));
   return { completed, pending: queue.items.filter(e => ['pending', 'needs_review'].includes(e.status)).length,
     reading: progress.reduce((sum, item) => sum + (item?.progressUnits ?? 0), 0) };
 }

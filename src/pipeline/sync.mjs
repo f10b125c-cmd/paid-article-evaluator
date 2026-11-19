@@ -4,18 +4,19 @@ import { loadPurchasedArticles, withCurrentPurchaseStatus } from '../purchases/o
 import { syncRecordPayload } from '../cloudflare/sync-sql.mjs';
 import { verifySyncedRecords } from '../cloudflare/verify-sync.mjs';
 import { executeD1 } from '../cloudflare/d1-command.mjs';
+import { mapWithConcurrency } from '../operations/map-with-concurrency.mjs';
 
 export async function loadSyncRecords(ids, cwd = process.cwd()) {
   if (!Array.isArray(ids) || ids.length > 10_000 || ids.some(id => !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)))
     throw new Error('INVALID_SYNC_IDS');
   const base = join(cwd, '.app-data'), purchased = await loadPurchasedArticles(base);
-  return Promise.all([...new Set(ids)].map(async id => {
-    const [report, evaluationMarkdown, writingNoteMarkdown] = await Promise.all([
-      readReport(id, base), readEvaluationMarkdown(id, base), readWritingNote(id, base),
-    ]);
+  return mapWithConcurrency([...new Set(ids)], 12, async id => {
+    const report = await readReport(id, base);
+    const evaluationMarkdown = await readEvaluationMarkdown(id, base);
+    const writingNoteMarkdown = await readWritingNote(id, base);
     if (!report || !evaluationMarkdown?.trim() || !writingNoteMarkdown?.trim()) throw new Error('SYNC_ARTIFACTS_MISSING');
     return { report: withCurrentPurchaseStatus(report, purchased), evaluationMarkdown, writingNoteMarkdown };
-  }));
+  });
 }
 
 export async function verifyRemoteReports({ ids, cwd = process.cwd(), local = false, execute = executeD1 }) {
