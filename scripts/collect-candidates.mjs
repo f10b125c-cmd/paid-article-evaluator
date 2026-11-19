@@ -142,12 +142,15 @@ async function verifyListing(page, source) {
     const pageValue = current.searchParams.get('page');
     const validPage = source.page === 1 ? pageValue === null || pageValue === '1'
       : pageValue === String(source.page ?? 1);
+    // Tips' /search route is newest-first by default; the visible "新着順" control
+    // can be absent from innerText even though selecting it keeps this same URL.
+    const defaultNewest = !current.searchParams.has('sort') && !current.searchParams.has('order');
     const failedChecks = [
       ...(!validHost ? ['HOST'] : []),
       ...(current.pathname !== '/search' ? ['PATH'] : []),
       ...(current.searchParams.get('type') !== 'paid' ? ['PAID_FILTER'] : []),
       ...(!validPage ? ['PAGE'] : []),
-      ...(!bodyText.includes('新着順') ? ['NEW_SORT_LABEL'] : []),
+      ...(!bodyText.includes('新着順') && !defaultNewest ? ['NEW_SORT_LABEL'] : []),
       ...(!bodyText.includes('有料') ? ['PAID_LABEL'] : []),
     ];
     if (failedChecks.length) throw new Error(`TIPS_FILTER_NOT_CONFIRMED:${failedChecks.join(',')}`);
