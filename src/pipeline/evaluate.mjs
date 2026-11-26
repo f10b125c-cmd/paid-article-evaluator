@@ -1,5 +1,6 @@
-import { readFile, writeFile, mkdir, realpath, rename, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
 import { join, resolve, dirname, relative, isAbsolute, basename } from 'node:path';
+import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { validateAndBuildReport } from '../reports/codex-report.mjs';
@@ -66,6 +67,14 @@ export function classifyEvaluationFailure(result) {
   if (/authentication|unauthorized|invalid.api.key|token.*expired|401|not logged in/i.test(text)) return 'AUTHENTICATION';
   return 'EVALUATION_FAILED';
 }
+function safeFailureDiagnostic(stderr) {
+  return String(stderr ?? '')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/((?:authorization|cookie|api[_ -]?key|access[_ -]?token|refresh[_ -]?token)\s*[:=]\s*)[^\s,;]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|key|code|signature)=)[^&\s]+/gi, '$1[REDACTED]')
+    .slice(-1200);
+}
 function restoreIdentity(input, expected) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw pipelineError('EVALUATION_OUTPUT_INVALID');
   const mismatches = [];
@@ -131,7 +140,6 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
   const incoming = join(cwd, '.codex-runtime/incoming');
   const metricsDir = join(cwd, '.codex-runtime/pipeline/evaluations');
   await mkdir(incoming, { recursive: true, mode: 0o700 }); await mkdir(metricsDir, { recursive: true, mode: 0o700 });
-  const output = join(incoming, `${identity.id}-${randomUUID()}.json`);
   const [prompt, settings] = await Promise.all([
     readFile(join(cwd, 'config/evaluation-prompt.md'), 'utf8'),
     readFile(join(cwd, 'config/project-evaluation.json'), 'utf8').then(JSON.parse),
@@ -142,6 +150,10 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
     projectComparisonSettings: projectComparisonPromptData(settings) };
   const comparisonInstruction = `\n\n登録済みの比較設定は以下のprojectComparisonSettingsです。knownKnowledgeDeclared=falseは未回答、trueかつ空配列は本人回答の「既知知識なし」です。learningGapsDeclaredも同様に扱います。F1はpriority=highestを現在の最優先課題として、next/futureと区別してください。F4とPO2は各登録項目と無料部分・有料部分の提供予定を照合し、理由に照合した項目名を示してください。既知知識に含まれる内容の繰り返しはF4で新規性を加点せず、学習課題の提供予定が確認できないPO2はtrueにしないでください。\n`;
   const input = `${prompt}${comparisonInstruction}\n<article_data>\n${JSON.stringify(payload)}\n</article_data>\n`;
+  // Codex CLI writes inside its own sandbox. .codex-runtime may be a symlink
+  // to Application Support, which the CLI cannot traverse for -o output files.
+  const outputDirectory = await mkdtemp(join(tmpdir(), 'article-evaluator-codex-'));
+  const output = join(outputDirectory, `${identity.id}-${randomUUID()}.json`);
   const args = ['exec', '--ephemeral', '--ignore-user-config', '-s', 'read-only', '-m', config.model,
     '-c', 'web_search="disabled"',
     '--disable', 'apps', '--disable', 'plugins', '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'memories',
@@ -157,6 +169,7 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
       sessionId: events.find(event => event.type === 'thread.started')?.thread_id ?? null,
       usage: events.find(event => event.type === 'turn.completed')?.usage ?? null,
       failureClass: result.code === 0 ? null : classifyEvaluationFailure(result),
+      ...(result.code !== 0 && result.stderr ? { failureDiagnostic: safeFailureDiagnostic(result.stderr) } : {}),
       errors: events.filter(event => event.type === 'error' || event.type === 'turn.failed').map(event => {
         let message = event.message ?? event.error?.message ?? '';
         try { const parsed = JSON.parse(message); return { status: parsed.status ?? null, type: parsed.error?.type ?? parsed.type ?? null,
@@ -182,7 +195,7 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
     return { status: 'evaluated', id: identity.id, inputPath, stagedPath: path, metrics, expectedSha256,
       publicComplete: evaluationCompletion(evaluated).complete };
   } catch (error) { if (metrics) error.metrics = metrics; throw error; }
-  finally { await rm(output, { force: true }); }
+  finally { await rm(outputDirectory, { recursive: true, force: true }); }
 }
 export async function saveEvaluated({ evaluation, cwd = process.cwd(), runner = runCommand, timeoutMs = 60_000,
   reevaluateComplete = false }) {
