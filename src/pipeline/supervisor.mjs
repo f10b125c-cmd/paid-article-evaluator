@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadPipelineConfig } from './evaluate.mjs';
+import { terminateProcessTree } from './command.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const parseJSON = async path => {
@@ -17,7 +18,7 @@ async function persistJSON(path, value) {
 }
 function killGroup(pid, signal) {
   if (!Number.isSafeInteger(pid) || pid < 2) return;
-  try { process.kill(process.platform === 'win32' ? pid : -pid, signal); } catch { /* process already exited */ }
+  terminateProcessTree(pid, signal);
 }
 function timeoutPoint(record, now, config, launchStartedAt) {
   if (record?.status !== 'running') return null;

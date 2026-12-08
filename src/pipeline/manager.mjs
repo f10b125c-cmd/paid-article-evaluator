@@ -291,8 +291,10 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
     now,
   });
   let sleepTimes = [], sleepReadFailed = false;
-  try { sleepTimes = previousNightClamshellSleepTimes(await sleepLogReader(), { day, through: now }); }
-  catch { sleepReadFailed = true; }
+  if (process.platform !== 'win32') {
+    try { sleepTimes = previousNightClamshellSleepTimes(await sleepLogReader(), { day, through: now }); }
+    catch { sleepReadFailed = true; }
+  }
   const monitorIssues = [...health.issues, ...(sleepReadFailed ? ['pmset -g log を確認できませんでした。'] : [])];
   const sleepLine = sleepTimes.length ? `ふたが閉じられてスリープ（${sleepTimes.join('、')}）` : '';
   const healthLine = monitorIssues.length || sleepLine

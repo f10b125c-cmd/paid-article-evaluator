@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
 import { join, resolve, dirname, relative, isAbsolute, basename } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, hostname } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { validateAndBuildReport } from '../reports/codex-report.mjs';
@@ -13,6 +13,17 @@ const digest = text => createHash('sha256').update(text).digest('hex');
 export const pipelineError = (code, extra = {}) => Object.assign(new Error(code), { code, ...extra });
 export async function loadPipelineConfig(cwd = process.cwd()) {
   const config = JSON.parse(await readFile(join(cwd, 'config/pipeline.json'), 'utf8'));
+  const codexBinary = process.env.ARTICLE_EVALUATOR_CODEX_BINARY?.trim()
+    || (process.platform === 'win32' ? 'codex' : config.codexBinary);
+  const notificationThreadId = process.env.ARTICLE_EVALUATOR_NOTIFICATION_THREAD_ID?.trim()
+    || config.notificationThreadId;
+  const windowsOwner = `pipeline-win-${hostname().replace(/[^a-zA-Z0-9_-]/g, '-')}`.slice(0, 100);
+  Object.assign(config, {
+    codexBinary,
+    notificationThreadId,
+    workerOwner: process.env.ARTICLE_PIPELINE_WORKER_OWNER?.trim()
+      || (process.platform === 'win32' ? windowsOwner : config.workerOwner),
+  });
   if (config.version !== 1 || config.model !== 'gpt-6-luna' || typeof config.codexBinary !== 'string'
     || !Number.isInteger(config.maxArticles) || config.maxArticles < 1 || config.maxArticles > 100
     || !Number.isInteger(config.maxRunMs) || config.maxRunMs < 1 || config.maxRunMs > 3_000_000

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { canonicalArticleUrl } from '../src/discovery/model.mjs';
 import { applyReviewDecision } from '../src/discovery/evaluation-queue.mjs';
 import { assertPipelineLease } from '../src/operations/lease-guard.mjs';
+import { wranglerCommand } from '../src/cloudflare/wrangler-command.mjs';
 
 export function parseWranglerReviewRows(output) {
   const result = JSON.parse(output.trim());
@@ -21,8 +22,9 @@ try { queue = JSON.parse(await readFile(queuePath, 'utf8')); }
 catch (error) { if (error.code === 'ENOENT') { console.log('評価キューがありません。'); process.exit(0); } throw error; }
 
 const sql = "SELECT value FROM app_meta WHERE key = 'review_decisions';";
+const wrangler = await wranglerCommand();
 const childOutput = await new Promise((done, reject) => {
-  const child = spawn(resolve('node_modules/.bin/wrangler'), [
+  const child = spawn(wrangler.executable, [...wrangler.args,
     'd1', 'execute', 'article-evaluator-db', local ? '--local' : '--remote', '--json', '--command', sql, '--yes',
   ], { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
   let stdout = '', stderr = '';

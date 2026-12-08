@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import { wranglerCommand } from '../src/cloudflare/wrangler-command.mjs';
 
 async function run(command, args) {
   const code = await new Promise((done, reject) => {
@@ -9,4 +10,5 @@ async function run(command, args) {
   if (code !== 0) throw new Error(`COMMAND_FAILED: ${command} (${code})`);
 }
 await run(process.execPath, [resolve('scripts/build-cloudflare.mjs')]);
-await run(resolve('node_modules/.bin/wrangler'), ['deploy']);
+const wrangler = await wranglerCommand();
+await run(wrangler.executable, [...wrangler.args, 'deploy']);

@@ -1,5 +1,16 @@
 import { spawn } from 'node:child_process';
 
+export function terminateProcessTree(pid, signal = 'SIGTERM') {
+  if (!Number.isSafeInteger(pid) || pid < 2) return;
+  try {
+    if (process.platform === 'win32') {
+      const child = spawn('taskkill.exe', ['/PID', String(pid), '/T', ...(signal === 'SIGKILL' ? ['/F'] : [])],
+        { windowsHide: true, stdio: 'ignore' });
+      child.on('error', () => {});
+    } else process.kill(-pid, signal);
+  } catch { /* already stopped */ }
+}
+
 // Each child owns its process group so timeout also stops a browser/evaluator descendant.
 export function runCommand({ executable, args = [], cwd = process.cwd(), env = process.env, input, timeoutMs,
   signal: abortSignal, maxBytes = 20 * 1024 * 1024, terminationGraceMs = 2_000, onSpawn, onExit }) {
@@ -11,7 +22,7 @@ export function runCommand({ executable, args = [], cwd = process.cwd(), env = p
     onSpawn?.(child.pid);
     let stdout = '', stderr = '', bytes = 0, timedOut = false, outputLimit = false, aborted = false, stopping = false,
       settled = false, killTimer, hardStopTimer;
-    const kill = signal => { try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, signal); } catch { /* already stopped */ } };
+    const kill = signal => terminateProcessTree(child.pid, signal);
     const finish = (code, signal, { closeOutput = false } = {}) => {
       if (settled) return;
       settled = true;
