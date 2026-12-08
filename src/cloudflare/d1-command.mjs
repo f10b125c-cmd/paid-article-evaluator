@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertPipelineLease } from '../operations/lease-guard.mjs';
+import { wranglerCommand } from './wrangler-command.mjs';
 
 function responseDiagnostics(stdout) {
   const starts = [...stdout.matchAll(/^\s*\[/gm)].map(match => match.index).reverse();
@@ -63,8 +64,9 @@ export async function executeD1(sql, { local = false, cwd = process.cwd() } = {}
     for (let attempt = 0; ; attempt++) {
       await assertPipelineLease({ cwd });
       try {
-        const stdout = await new Promise((done, reject) => execFile(resolve(cwd, 'node_modules/.bin/wrangler'),
-          ['d1', 'execute', 'article-evaluator-db', local ? '--local' : '--remote',
+        const wrangler = await wranglerCommand(cwd);
+        const stdout = await new Promise((done, reject) => execFile(wrangler.executable,
+          [...wrangler.args, 'd1', 'execute', 'article-evaluator-db', local ? '--local' : '--remote',
             ...(/^\s*SELECT\b/i.test(sql) ? ['--command', sql] : ['--file', path]), '--json', '--yes'],
           { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 60_000 }, (error, output) => error ? reject(error) : done(output)));
         const results = parseWranglerResponse(stdout);

@@ -73,3 +73,22 @@ Nodeの例：`/Users/apple/Projects/記事評価アプリ/.codex-runtime/pipelin
 - 起動予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.pipeline`。通知予約の停止：`launchctl bootout gui/$(id -u)/jp.article-evaluator.notifications` と `launchctl bootout gui/$(id -u)/jp.article-evaluator.notification-retries`。動作中の記事処理は実行中の管理プロセスの終了まで続く。
 
 有効なリースや生存プロセスのロックを削除しない。認証情報・OAuth・D1のSecretは自動変更しない。権限や認証を直す必要がある場合は、記録された工程と理由を確認してから対応する。
+
+## Windowsで実行する場合
+
+Windows対応は、コードとタスク登録手順を用意した段階である。Mac上の実行を止めてローカルデータを移すまでは、Windowsから本番パイプラインを起動しない。
+
+1. Node.js 24系を導入し、リポジトリで `npm ci` と `npx playwright install chromium` を実行する。Cloudflare同期を使う場合は `npx wrangler login` も行う。
+2. 元のMacのスケジューラを停止し、実行中プロセスがなく、`.app-data/operations/run-lease.json` に有効なリースがないことを確認する。上記のMac停止操作と状態確認を済ませてから次へ進む。
+3. `.app-data` と `.codex-runtime` は秘匿されたローカル運用データとして、承認済みの安全な方法でWindowsへ移す。キュー、レポート、実行履歴、通知履歴、同期指紋を引き継ぎ、本文・画像・認証ファイルをGitHubやチャットへ置かない。キュー、staging、リースの手編集は禁止。
+4. リポジトリ直下に `.env.local` を作り、Windowsで利用するCodex通知スレッドを設定する。例：
+
+   ```dotenv
+   ARTICLE_EVALUATOR_NOTIFICATION_THREAD_ID=<Windowsで使用する通知スレッドUUID>
+   ARTICLE_EVALUATOR_CODEX_BINARY=codex
+   ```
+
+   Codex CLIがPATH上の `codex` として見つからない場合は、`ARTICLE_EVALUATOR_CODEX_BINARY` に実行ファイルの絶対パスを指定する。WindowsではCodex CLIのログインとWranglerの認証も、タスクを登録する同じWindowsユーザーで済ませる。
+5. 事前確認は `npm run pipeline:windows -- --dry-run`。準備が揃った後、明示的な登録は `npm run pipeline:windows -- --install --mac-stopped`。登録内容は毎時の評価パイプライン、06:10通知、07:10・08:10・09:10再試行。登録状態の確認は `--status`、削除は `--uninstall`。
+
+Windowsタスクはユーザーの対話ログオンで実行するため、Codex CLI認証を引き継げる同じアカウントでサインインしている必要がある。毎時の境界と朝の通知時刻はWindowsのローカル時刻で判定されるので、東京時間で運用する場合はWindowsのタイムゾーンを東京にする。PCがスリープ中は実行せず、スリープ復帰時に期限超過分を開始する。別PCのcloneには本番データが含まれないため、これらの前提を満たす前に `--install` や `pipeline:run` を実行しない。
