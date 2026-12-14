@@ -1,5 +1,5 @@
 import { axisLabels, groupLabels } from './axis-labels.mjs';
-import { axisScoreOfFive, compactScoreText, overallScore, scoreTier } from './display-score.mjs';
+import { axisScoreOfFive, compactScoreText, overallScore, overallScoreWeights, scoreTier } from './display-score.mjs';
 import { sortCards } from './sort-cards.mjs';
 import { groupByTokyoDate } from './date-groups.mjs';
 import { previousTokyoDay, articleEvaluationState, summarizeBatch } from './batch-view.mjs';
@@ -224,7 +224,7 @@ function priceAndTimestamp(report, item, site, kind = 'new') {
 }
 function card(report) {
   const partial = report.source?.scopeStatus !== 'verified_public' || report.source?.unreadImageCount !== 0;
-  const total = overallScore(report.scores), tier = scoreTier(total);
+  const total = overallScore(report.scores, report.evaluatedAt), tier = scoreTier(total);
   const node = el('article', undefined, `card compact-card score-${partial ? 'unrated' : tier}`); node.dataset.id = report.id;
   const purchase = report.currentPurchaseStatus?.status;
   const displayLabel = purchase === 'owned' ? '購入済み' : purchase === 'possible' ? '購入済みか確認' : labels[report.decision.recommendation];
@@ -244,7 +244,7 @@ function card(report) {
   open.addEventListener('click', () => show(report.id)); node.append(top, open); return node;
 }
 function freshCard(item, reportByUrl) {
-  const report = reportByUrl.get(item.url), total = report ? overallScore(report.scores) : null;
+  const report = reportByUrl.get(item.url), total = report ? overallScore(report.scores, report.evaluatedAt) : null;
   const evaluationState = articleEvaluationState(item, report, discovery);
   const queueStatus = discovery?.queue?.current?.[item.url];
   const ineligible = evaluationState === 'ineligible';
@@ -344,11 +344,11 @@ function draw() {
     && (!favoritesOnly || favorites.has(item.article.url))
     && (!query || [item.article.title, item.article.author, item.summary].some(value => value?.toLocaleLowerCase('ja-JP').includes(query))));
   const shown = sortCards(filteredReports, sortMode, {
-    scoreOf: report => overallScore(report.scores),
+    scoreOf: report => overallScore(report.scores, report.evaluatedAt),
     priceOf: report => report.source?.priceJPY,
   });
   $('#reports').replaceChildren(...groupedCards(shown, report => report.evaluatedAt, card,
-    report => overallScore(report.scores), sortMode));
+    report => overallScore(report.scores, report.evaluatedAt), sortMode));
   $('#count').textContent = `評価 ${shown.length}件 / 全${reports.length}件`;
   $('#notice').textContent = shown.length ? '' : '条件に合う評価済み記事はありません。';
   const reportByUrl = new Map(reports.map(report => [report.article.url, report]));
@@ -362,7 +362,8 @@ function draw() {
   }
   const freshScore = item => {
     const report = reportByUrl.get(item.url);
-    return articleEvaluationState(item, report, discovery) === 'complete' ? overallScore(report.scores) : null;
+    return articleEvaluationState(item, report, discovery) === 'complete'
+      ? overallScore(report.scores, report.evaluatedAt) : null;
   };
   const sortedFresh = sortCards(freshItems, sortMode, {
     scoreOf: freshScore,
@@ -404,8 +405,9 @@ async function show(id) {
     ? el('p', '共有された購入済み一覧と一致します。以下の点数と判定は評価時の記録です。買い直しは不要です。', 'purchase-notice')
     : purchase?.status === 'possible'
       ? el('p', '購入済み一覧の題名と作者が一致しています。同じ商品か元記事で確認するまで、購入を勧めません。', 'purchase-notice') : null;
-  const total = overallScore(report.scores);
-  const heading = el('h2', report.article.title), totalLine = el('p', total === null ? '総合点：未算出' : `総合点：${total}/100点（記事品質とあなたへの適合の平均）`, 'detail-overall');
+  const total = overallScore(report.scores, report.evaluatedAt), weights = overallScoreWeights(report.evaluatedAt);
+  const heading = el('h2', report.article.title), totalLine = el('p', total === null ? '総合点：未算出'
+    : `総合点：${total}/100点（記事品質Q ${weights.quality * 100}%・適合F ${weights.fit * 100}%）`, 'detail-overall');
   const meta = el('p', report.article.site.toUpperCase(), 'detail-meta');
   const stale = Number.isInteger(currentSettingsVersion) && report.projectSettingsVersion !== currentSettingsVersion
     ? el('p', `この評価は設定v${report.projectSettingsVersion}で作成。現在はv${currentSettingsVersion}です。適合性と購入判断は再評価が必要です。`, 'stale-warning') : null;

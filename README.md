@@ -4,7 +4,7 @@
 
 Brain・note・Tipsの記事の無料公開部分を要約し、記事の評価と自分のプロジェクトへの適合性を分けて示す。価格・予算・前提条件を合わせて、購入推奨・保留・見送りを判定する。
 
-毎時0分にBrain・note・Tipsの未評価記事を処理し、23時分に新着各50件・人気各8件を収集する。評価・保存・Cloudflare D1の内容照合まで行い、朝6時以降も未完了なら続ける。定期実行は記事評価アプリ用のLunaスレッドを使う。運用手順は[パイプライン仕様](docs/pipeline-operations.md)。100点満点の点数と約60字の概要をコンパクトに表示し、詳細画面でQ/F/M/Tの20軸と点数外の警告、別の執筆参考ノートを読める。ホーム総合点は従来どおりQ/Fの平均。購入済み記事の一覧と元画像はCloudflareへ同期しない。
+毎時0分にBrain・note・Tipsの未評価記事を処理し、23時分に新着各50件・人気各8件を収集する。評価・保存・Cloudflare D1の内容照合まで行い、朝6時以降も未完了なら続ける。定期実行は記事評価アプリ用のLunaスレッドを使う。運用手順は[パイプライン仕様](docs/pipeline-operations.md)。100点満点の点数と約60字の概要をコンパクトに表示し、詳細画面でQ/F/M/Tの20軸と点数外の警告、別の執筆参考ノートを読める。総合点は2026年12月14日以降、Q60%・F40%で計算し、それ以前の評価はQ/F各50%を維持する。購入済み記事の一覧と元画像はCloudflareへ同期しない。
 
 手動更新は `npm run collect:candidates` → `npm run queue:evaluation -- --limit=20` → 評価・保存 → `npm run cloudflare:sync`。ローカル確認は `npm run app`。収集元と失敗条件は `.app-data/discovery/state.json`、未評価の持ち越しは `.app-data/discovery/evaluation-queue.json` に残る。
 

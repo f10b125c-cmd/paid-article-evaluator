@@ -1,8 +1,18 @@
-// 表示専用。購入判定と保存済みの軸点数は変更しない。
-export function overallScore(scores) {
+// 表示専用。2026-12-14 JST以降はQ:F=60:40。それ以前の評価は従来の50:50を保つ。
+// 購入判定と保存済みの軸点数は変更しない。
+export function overallScoreWeights(evaluatedAt) {
+  const timestamp = Date.parse(evaluatedAt);
+  const effectiveAt = Date.parse('2026-12-13T15:00:00.000Z');
+  return Number.isFinite(timestamp) && timestamp < effectiveAt
+    ? { quality: 0.5, fit: 0.5 }
+    : { quality: 0.6, fit: 0.4 };
+}
+
+export function overallScore(scores, evaluatedAt) {
   const quality = scores?.Q?.score, fit = scores?.F?.score;
   if (!Number.isFinite(quality) || !Number.isFinite(fit)) return null;
-  return Math.round((quality + fit) / 2);
+  const weights = overallScoreWeights(evaluatedAt);
+  return Math.round(quality * weights.quality + fit * weights.fit);
 }
 
 export function compactScoreText(value) {
