@@ -300,6 +300,10 @@ function dateGroup(group, renderItems, index, note = '', scoreOf = null, sortMod
     counts.append(el('span', `${group.items.length}件${note}`, 'date-total-count'),
       el('span', `80点以上 ${highCount}件`, 'date-high-count'),
       el('span', `51〜79点 ${middleCount}件`, 'date-middle-count'));
+    for (const [site, label] of Object.entries(siteNames)) {
+      const siteCount = group.items.filter(item => item.article?.site === site).length;
+      counts.append(el('span', `${label} ${siteCount}件`, `date-site-count date-site-${site}`));
+    }
     summary.append(counts);
   } else {
     summary.append(el('span', `${group.items.length}件${note}`));
