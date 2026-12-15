@@ -4,7 +4,7 @@ import { readJSON, tokyoDay } from '../operations/batches.mjs';
 import { enqueueNotification } from './notifications.mjs';
 import { listInterruptedRuns } from './run-history.mjs';
 
-export function pipelineHealthStatus({ schedule, latest, interruptedRuns = [], now = new Date() }) {
+export function pipelineHealthStatus({ schedule, latest, lastVerifiedAt, interruptedRuns = [], now = new Date() }) {
   const enabled = Date.parse(schedule?.enabledFrom);
   if (!Number.isFinite(enabled) || now.getTime() < enabled) return { enabled: false, activity: null, issues: [] };
 
@@ -21,6 +21,11 @@ export function pipelineHealthStatus({ schedule, latest, interruptedRuns = [], n
     issues.push(`前日（${previousDay}）以降にパイプラインが起動した記録がありません。`);
   if (now.getTime() - activity >= 3 * 3600_000)
     issues.push(`最終実行の記録から3時間以上空いています（最後の活動：${new Date(activity).toISOString()}）。`);
+  const verified = Date.parse(lastVerifiedAt);
+  const syncReference = Number.isFinite(verified) && verified <= now.getTime() ? verified : enabled;
+  const syncStale = now.getTime() - syncReference >= 30 * 3600_000;
+  if (syncStale)
+    issues.push(`D1同期の内容照合が30時間以上更新されていません（最終照合：${Number.isFinite(verified) ? new Date(verified).toISOString() : '記録なし'}）。`);
   const recentInterruptions = interruptedRuns.filter(run => {
     const started = Date.parse(run.startedAt);
     return Number.isFinite(started) && started >= previousDayStart && started <= now.getTime();
@@ -31,7 +36,7 @@ export function pipelineHealthStatus({ schedule, latest, interruptedRuns = [], n
     })).join('、');
     issues.push(`前日（${previousDay}）以降に中断した実行記録があります（${recentInterruptions.length}件：${starts}）。`);
   }
-  return { enabled: true, activity, previousDay, interruptedRuns: recentInterruptions, issues };
+  return { enabled: true, activity, previousDay, interruptedRuns: recentInterruptions, issues, syncStale };
 }
 
 // Called by the independent notification CLI, so a missing launchd/Node worker
@@ -40,20 +45,23 @@ export async function prepareHealthNotifications({ cwd = process.cwd(), now = ne
   const directory = join(cwd, '.codex-runtime/pipeline');
   const schedule = await readJSON(join(directory, 'schedule.json'));
   const latest = await readJSON(join(directory, 'latest-run.json'));
+  const manifest = await readJSON(join(cwd, '.codex-runtime/cloudflare/sync-manifest.json'), {});
   const today = tokyoDay(now), yesterdayStart = Date.parse(`${today}T00:00:00+09:00`) - 24 * 3600_000;
   const interruptedRuns = await listInterruptedRuns(directory, { from: yesterdayStart, through: now.getTime() });
-  const health = pipelineHealthStatus({ schedule, latest, interruptedRuns, now });
+  const health = pipelineHealthStatus({ schedule, latest, lastVerifiedAt: manifest._lastVerifiedAt, interruptedRuns, now });
   if (!health.enabled) return [];
 
   const day = tokyoDay(now), notices = [];
   // The morning notification contains the same health status; avoid a duplicate
   // fatal notification when its receipt is already queued for delivery.
   const morningPrepared = Boolean(await readJSON(join(directory, 'morning', `${day}.json`)));
-  if (health.issues.length && !morningPrepared) {
-    const key = createHash('sha256').update(`${health.activity}:${health.previousDay}:${health.issues.join('|')}`)
+  if (health.issues.length && (!morningPrepared || health.syncStale)) {
+    const identity = health.syncStale ? `sync:${manifest._lastVerifiedAt ?? schedule?.enabledFrom}`
+      : `${health.activity}:${health.previousDay}:${health.issues.join('|')}`;
+    const key = createHash('sha256').update(identity)
       .digest('hex').slice(0, 24);
     notices.push({ id: `health-stale-${key}`, kind: 'fatal',
-      body: `記事評価の起動監視：異常\n${health.issues.join('\n')}\n確認：${now.toISOString()}\nlaunchd・Node・Macの起動状態を確認してください。記録の欠落であり、停止理由はまだ確定していません。` });
+      body: `記事評価の実行監視：異常\n${health.issues.join('\n')}\n確認：${now.toISOString()}\n定期タスク・Node・Codexの起動状態と同期ログを確認してください。停止理由はまだ確定していません。` });
   }
 
   const morningDue = Date.parse(`${day}T06:30:00+09:00`);

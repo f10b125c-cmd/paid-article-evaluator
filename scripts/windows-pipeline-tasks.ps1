@@ -9,7 +9,10 @@ if ($Mode -eq 'status') {
   foreach ($name in $names) {
     $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
     if ($null -eq $task) { [pscustomobject]@{name=$name; state='not_registered'} }
-    else { [pscustomobject]@{name=$name; state=[string]$task.State} }
+    else {
+      $info = Get-ScheduledTaskInfo -TaskName $name
+      [pscustomobject]@{name=$name; state=[string]$task.State; lastResult=$info.LastTaskResult; lastRun=$info.LastRunTime; nextRun=$info.NextRunTime; execute=$task.Actions.Execute}
+    }
   }
   exit 0
 }
@@ -25,6 +28,8 @@ if ($Mode -eq 'uninstall') {
   exit 0
 }
 $current = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$runnerPath = Join-Path $ProjectPath 'scripts/run-windows-scheduled.mjs'
+if (!(Test-Path -LiteralPath $NodePath -PathType Leaf) -or !(Test-Path -LiteralPath $runnerPath -PathType Leaf)) { throw 'TASK_LAUNCH_FILE_MISSING' }
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 65) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $principal = New-ScheduledTaskPrincipal -UserId $current -LogonType Interactive -RunLevel Limited
 $hourly = @()
@@ -47,5 +52,7 @@ foreach ($item in $definitions) {
   $arguments = '"' + $script + '" ' + $item.kind
   $action = New-ScheduledTaskAction -Execute $NodePath -Argument $arguments -WorkingDirectory $ProjectPath
   Register-ScheduledTask -TaskName $item.name -Action $action -Trigger $item.triggers -Settings $settings -Principal $principal -Description 'Article Evaluator local pipeline' -Force | Out-Null
+  $registered = Get-ScheduledTask -TaskName $item.name
+  if ($registered.Actions.Execute -ne $NodePath -or $registered.Actions.Arguments -ne $arguments) { throw 'TASK_LAUNCH_VERIFICATION_FAILED' }
 }
 [pscustomobject]@{status='installed'; tasks=$names; user=$current; logon='interactive'}

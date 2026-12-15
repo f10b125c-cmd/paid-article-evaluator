@@ -9,7 +9,7 @@ import { listReports, loadReportStates, recoverReportRevisions } from '../report
 import { refreshEvaluationQueue, nextPending, markArticleIneligible, markRepeatedFailureNeedsFix, requiredFixFailureLimit } from '../discovery/evaluation-queue.mjs';
 import { evaluationCompletion } from '../reports/completion.mjs';
 import { buildMorningStatus, formatMorningStatus } from '../../scripts/report-morning-status.mjs';
-import { evaluateStaged, saveEvaluated, loadPipelineConfig, pipelineError } from './evaluate.mjs';
+import { evaluateStaged, saveEvaluated, loadPipelineConfig, checkWindowsCodexBinary, pipelineError } from './evaluate.mjs';
 import { unverifiedIds } from './sync.mjs';
 import { enqueueNotification, refreshPendingMorningNotification } from './notifications.mjs';
 import { pipelineHealthStatus } from './health.mjs';
@@ -20,7 +20,7 @@ import { mapWithConcurrency } from '../operations/map-with-concurrency.mjs';
 
 const uuid = /^[a-f0-9-]{36}$/;
 const articleHash = (site, url) => createHash('sha256').update(`${site}\n${url}`).digest('hex');
-const fatalCodes = new Set(['USAGE_LIMIT', 'AUTHENTICATION', 'MODEL_UNAVAILABLE']);
+const fatalCodes = new Set(['USAGE_LIMIT', 'AUTHENTICATION', 'MODEL_UNAVAILABLE', 'CODEX_BINARY_NOT_FOUND', 'CODEX_BINARY_UNAVAILABLE']);
 const staleSaveInputs = new Set(['REVISION_MUST_COMPLETE_PUBLIC_READING', 'REPORT_REVISION_STALE']);
 const maxArticleLookaheadMs = 300_000;
 const minimumSyncRateSampleCount = 5;
@@ -287,6 +287,7 @@ export async function prepareMorning({ cwd, now = new Date(), persist = atomicJS
   const health = pipelineHealthStatus({
     schedule: await readJSON(join(runtime, 'schedule.json')),
     latest: await readJSON(join(runtime, 'latest-run.json')),
+    lastVerifiedAt: manifest._lastVerifiedAt,
     interruptedRuns: await listInterruptedRuns(runtime, { from: yesterdayStart, through: now.getTime() }),
     now,
   });
@@ -651,6 +652,7 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         try { await flushSync(); } finally { flushing = false; }
       });
     }
+    await recordStep('CODEX_PREFLIGHT', () => checkWindowsCodexBinary(config.codexBinary));
     await recordStep('EXECUTION_START', () => executionStatus('start', { baseDir: base, now: clock() }));
     await log();
     const { date, batch } = await recordStep('READ_COLLECTION_BATCH', async () => {

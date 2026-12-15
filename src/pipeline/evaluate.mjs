@@ -1,8 +1,9 @@
-import { readFile, writeFile, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
+import { access, readFile, writeFile, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify, isDeepStrictEqual } from 'node:util';
 import { join, resolve, dirname, relative, isAbsolute, basename } from 'node:path';
 import { tmpdir, hostname } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import { validateAndBuildReport } from '../reports/codex-report.mjs';
 import { listReports, loadReportStates } from '../reports/report-store.mjs';
 import { evaluationCompletion } from '../reports/completion.mjs';
@@ -11,10 +12,37 @@ import { projectComparisonPromptData } from '../project/project-settings.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 export const pipelineError = (code, extra = {}) => Object.assign(new Error(code), { code, ...extra });
+const execFileAsync = promisify(execFile);
+
+async function resolveCodexBinary(binary) {
+  // Microsoft Store updates change the versioned WindowsApps directory.
+  if (process.platform !== 'win32' || !/[\\/]WindowsApps[\\/]OpenAI\.Codex_/i.test(binary)) return binary;
+  try { await access(binary); return binary; } catch { /* Find the current package below. */ }
+  try {
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation'],
+    { windowsHide: true, timeout: 15000 });
+    const location = stdout.trim();
+    if (!location) throw new Error('PACKAGE_NOT_FOUND');
+    const current = join(location, 'app', 'resources', 'codex.exe');
+    await access(current);
+    return current;
+  } catch { return binary; } // The startup check records the failure in the run.
+}
+
+export async function checkWindowsCodexBinary(binary) {
+  if (process.platform !== 'win32') return;
+  try {
+    await execFileAsync(binary, ['--version'], { windowsHide: true, timeout: 15000, maxBuffer: 65536 });
+  } catch (error) {
+    throw pipelineError(error.code === 'ENOENT' ? 'CODEX_BINARY_NOT_FOUND' : 'CODEX_BINARY_UNAVAILABLE');
+  }
+}
 export async function loadPipelineConfig(cwd = process.cwd()) {
   const config = JSON.parse(await readFile(join(cwd, 'config/pipeline.json'), 'utf8'));
-  const codexBinary = process.env.ARTICLE_EVALUATOR_CODEX_BINARY?.trim()
+  const configuredCodexBinary = process.env.ARTICLE_EVALUATOR_CODEX_BINARY?.trim()
     || (process.platform === 'win32' ? 'codex' : config.codexBinary);
+  const codexBinary = await resolveCodexBinary(configuredCodexBinary);
   const notificationThreadId = process.env.ARTICLE_EVALUATOR_NOTIFICATION_THREAD_ID?.trim()
     || config.notificationThreadId;
   const windowsOwner = `pipeline-win-${hostname().replace(/[^a-zA-Z0-9_-]/g, '-')}`.slice(0, 100);
@@ -172,8 +200,13 @@ export async function evaluateStaged({ stagedPath, cwd = process.cwd(), config, 
     ...imagePaths.flatMap(file => ['-i', file]), '-'];
   let result, metrics;
   try {
-    result = await runner({ executable: config.codexBinary, args, cwd, input,
-      timeoutMs: Math.min(config.evaluationTimeoutMs, timeoutMs ?? config.evaluationTimeoutMs) });
+    try {
+      result = await runner({ executable: config.codexBinary, args, cwd, input,
+        timeoutMs: Math.min(config.evaluationTimeoutMs, timeoutMs ?? config.evaluationTimeoutMs) });
+    } catch (error) {
+      if (error.code === 'ENOENT') throw pipelineError('CODEX_BINARY_NOT_FOUND');
+      throw error;
+    }
     const events = result.stdout.trim().split('\n').flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
     metrics = { model: config.model, cli: config.codexBinary, elapsedMs: result.elapsedMs, stageSha256: digest(stagedText),
       promptCharacters: [...prompt].length, attachedImages: imagePaths.length, stagedImageCount: staged.imageCount,
