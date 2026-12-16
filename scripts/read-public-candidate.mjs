@@ -69,6 +69,7 @@ let stage = 'browser_launch';
 const capturedDirectories = [];
 let capturesReturned = false;
 let initializationBlocked = false;
+let viewerQueryBlocked = false;
 try {
   browser = await chromium.launch({ headless: true, timeout: 25_000 });
   stage = 'context_setup';
@@ -80,7 +81,13 @@ try {
       mainNavigation: request.isNavigationRequest() && request.frame() === page.mainFrame() }, fixedUrl,
       allowedMainNavigationOrigins, { freshAnonymousContext: true });
     if (!allowed && site === 'note' && request.method() === 'POST'
-      && ['https://note.com/api/v3/graphql/auth', 'https://graphql.note.com/graphql'].includes(request.url())) initializationBlocked = true;
+      && ['https://note.com/api/v3/graphql/auth', 'https://graphql.note.com/graphql'].includes(request.url())) {
+      initializationBlocked = true;
+      if (request.url() === 'https://graphql.note.com/graphql') {
+        try { viewerQueryBlocked ||= JSON.parse(request.postData())?.operationName === 'ViewerQuery'; }
+        catch { /* Do not record request bodies. */ }
+      }
+    }
     return allowed ? route.continue() : route.abort('blockedbyclient');
   });
   stage = 'navigation';
@@ -182,7 +189,8 @@ try {
   }
 } catch (error) {
   const failure = publicReaderFailure(error, stage);
-  if (failure.code === 'SITE_TEMPORARILY_UNAVAILABLE' && initializationBlocked) failure.code = 'PUBLIC_PAGE_INITIALIZATION_BLOCKED';
+  if (failure.code === 'SITE_TEMPORARILY_UNAVAILABLE' && initializationBlocked)
+    failure.code = viewerQueryBlocked ? 'NOTE_VIEWER_QUERY_CHANGED' : 'PUBLIC_PAGE_INITIALIZATION_BLOCKED';
   console.error(JSON.stringify({ status: 'failed', site, url: fixedUrl, ...failure }));
   process.exitCode = 1;
 } finally {

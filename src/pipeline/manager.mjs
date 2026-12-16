@@ -709,13 +709,14 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
     // repeatedly would restart at Brain after every completed article.
     return nextPending({ ...queue, items: queue.items.filter(item => retryDue(item, clock())) }, queue.items.length).map(item => item.url);
     });
+    const siteReadFailures = new Map(), pausedSites = new Set();
     while (run.articles.length < maxArticles) {
       await check();
       const item = await recordStep('SELECT_NEXT_ARTICLE', async () => {
         const pending = Object.entries(state.pendingSync).find(([, value]) => !selected.has(value.url));
         let item = pending ? { ...pending[1], reportId: pending[0] }
           : plannedUrls.filter(url => !selected.has(url)).map(url => queue.items.find(e => e.url === url))
-            .find(entry => entry && ['pending', 'needs_review'].includes(entry.status));
+            .find(entry => entry && !pausedSites.has(entry.site) && ['pending', 'needs_review'].includes(entry.status));
         if (!item) {
           // Cached manifest values must match the current content, not just an ID.
           const completeIds = queue.items.filter(e => e.status === 'evaluated' && e.reportId).map(e => e.reportId);
@@ -817,6 +818,16 @@ export async function runPipeline({ cwd = process.cwd(), once = false, maxArticl
         }, { site: item.site, url: item.url });
       } catch (error) {
         const code = safeFailure(error);
+        if (step === 'STAGE' && item.site === 'note'
+          && ['NOTE_VIEWER_QUERY_CHANGED', 'PUBLIC_PAGE_INITIALIZATION_BLOCKED'].includes(code)) {
+          const key = `${item.site}:${code}`;
+          const count = (siteReadFailures.get(key) ?? 0) + 1;
+          siteReadFailures.set(key, count);
+          if (count >= 2) {
+            pausedSites.add(item.site);
+            (run.siteReadBlockers ??= {})[item.site] = { code, count, action: 'paused_for_run' };
+          }
+        }
         const entry = queue.items.find(e => e.url === item.url);
         const ineligible = step === 'STAGE' ? {
           HTTP_404: { reason: 'deleted', detail: '記事削除（HTTP 404）' },

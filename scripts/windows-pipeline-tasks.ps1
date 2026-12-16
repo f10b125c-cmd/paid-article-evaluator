@@ -29,7 +29,11 @@ if ($Mode -eq 'uninstall') {
 }
 $current = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $runnerPath = Join-Path $ProjectPath 'scripts/run-windows-scheduled.mjs'
-if (!(Test-Path -LiteralPath $NodePath -PathType Leaf) -or !(Test-Path -LiteralPath $runnerPath -PathType Leaf)) { throw 'TASK_LAUNCH_FILE_MISSING' }
+$launcher = Join-Path $ProjectPath 'scripts/windows-hidden-launch.vbs'
+$wscript = Join-Path $env:SystemRoot 'System32/wscript.exe'
+foreach ($path in @($NodePath, $runnerPath, $launcher, $wscript)) {
+  if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw 'TASK_LAUNCH_FILE_MISSING' }
+}
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 65) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $principal = New-ScheduledTaskPrincipal -UserId $current -LogonType Interactive -RunLevel Limited
 $hourly = @()
@@ -48,11 +52,10 @@ foreach ($name in $names) {
   }
 }
 foreach ($item in $definitions) {
-  $script = Join-Path $ProjectPath 'scripts/run-windows-scheduled.mjs'
-  $arguments = '"' + $script + '" ' + $item.kind
-  $action = New-ScheduledTaskAction -Execute $NodePath -Argument $arguments -WorkingDirectory $ProjectPath
+  $arguments = '//B //Nologo "' + $launcher + '" "' + $NodePath + '" "' + $runnerPath + '" ' + $item.kind
+  $action = New-ScheduledTaskAction -Execute $wscript -Argument $arguments -WorkingDirectory $ProjectPath
   Register-ScheduledTask -TaskName $item.name -Action $action -Trigger $item.triggers -Settings $settings -Principal $principal -Description 'Article Evaluator local pipeline' -Force | Out-Null
   $registered = Get-ScheduledTask -TaskName $item.name
-  if ($registered.Actions.Execute -ne $NodePath -or $registered.Actions.Arguments -ne $arguments) { throw 'TASK_LAUNCH_VERIFICATION_FAILED' }
+  if ($registered.Actions.Execute -ne $wscript -or $registered.Actions.Arguments -ne $arguments) { throw 'TASK_LAUNCH_VERIFICATION_FAILED' }
 }
 [pscustomobject]@{status='installed'; tasks=$names; user=$current; logon='interactive'}
