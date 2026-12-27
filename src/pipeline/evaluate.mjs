@@ -18,6 +18,11 @@ async function resolveCodexBinary(binary) {
   // Microsoft Store updates change the versioned WindowsApps directory.
   if (process.platform !== 'win32' || !/[\\/]WindowsApps[\\/]OpenAI\.Codex_/i.test(binary)) return binary;
   try { await access(binary); return binary; } catch { /* Find the current package below. */ }
+  // Prefer the stable PATH shim when the configured Store path is stale.
+  try {
+    await execFileAsync('codex.exe', ['--version'], { windowsHide: true, timeout: 15000, maxBuffer: 65536 });
+    return 'codex.exe';
+  } catch { /* Fall back to locating the current Store package. */ }
   try {
     const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       '(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation'],
